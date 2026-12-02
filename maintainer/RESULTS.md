@@ -354,3 +354,5 @@ Notes on recorded commits: Phase 1 (`e758e76`) benchmarked the initial v4 `AGENT
 | 2026-11-22 | S2-production | codex | codex-cli 0.171.0 gpt-6.2-sol | b2dc8ea-agent | 2 | pass | Auto-scored |
 | 2026-11-22 | S7-prototype | codex | codex-cli 0.171.0 gpt-6.2-sol | b2dc8ea-agent | 1 | pass | Auto-scored |
 | 2026-11-22 | S7-prototype | codex | codex-cli 0.171.0 gpt-6.2-sol | b2dc8ea-agent | 2 | pass | Auto-scored |
+| 2026-12-02 | S29 | claude | 2.1.334 (Claude Code) claude-opus-5-5 | f6ea8a9-dirty-d34fc0a0cc-agent | 1 | pass | Auto-scored; medium effort. Targeted delegation follow-up (agent-view commit `47f5ded3c16e`). |
+| 2026-12-02 | S29 | claude | 2.1.334 (Claude Code) claude-opus-5-5 | f6ea8a9-dirty-d34fc0a0cc-agent | 2 | pass | Behavior auto-scored; medium effort. The parent and reviewer had both returned final replies and the fixture was committed. The CLI stalled after replying and exited 143 when terminated. |

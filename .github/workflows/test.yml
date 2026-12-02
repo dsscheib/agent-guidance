@@ -18,10 +18,22 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          path: agent-guidance
+      - name: Check out pinned agent-team for interop
+        if: matrix.python-version == '3.12'
+        uses: actions/checkout@v4
+        with:
+          repository: dsscheib/agent-team
+          ref: ff7c6bbe48097597acac502e3c182eb42d403d8b
+          path: agent-team
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install bubblewrap
         run: sudo apt-get update && sudo apt-get install -y bubblewrap
       - name: Run template checks and tests
+        working-directory: agent-guidance
+        env:
+          AGENT_TEAM_BOOTSTRAP: ${{ matrix.python-version == '3.12' && '../agent-team/bootstrap.py' || '' }}
         run: python3 manage.py

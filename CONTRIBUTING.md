@@ -26,4 +26,6 @@ python3 manage.py
   In pull requests to this repository, paste the `python3 manage.py` output in the PR's Verification section instead of `scripts/verify.py --verify`.
   Note: `run_scenario.py --check` requires a remote `origin` URL (such as a GitHub clone or CI) and intentionally fails in clones whose `origin` is a local filesystem path.
 
+  The interoperability tests use a sibling `agent-team` checkout unless `AGENT_TEAM_BOOTSTRAP` points to a different `bootstrap.py`. CI pins that checkout in the Python 3.12 job. When updating the pin, run the package checks against the new revision locally and confirm the interop cases did not skip.
+
 - **No unapproved paid scenario runs:** Keep raw run logs outside the repo; use `python3 maintainer/harness/run.py --dry-run` unless live scenario benchmarking is explicitly planned.
