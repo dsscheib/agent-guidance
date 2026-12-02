@@ -214,9 +214,11 @@ def render_agent(tool, source, fields, responsibilities):
             head += [f"model: {fields['copilot-model']}", 'model-policy: required']
         head += [f'tools: {json.dumps(tools)}', 'strict-tools-list: true', 'include-custom-instructions: true']
     elif tool == 'antigravity':
-        tools = ['view_file', 'grep_search'] + (['replace_file_content'] if edits else []) + (['run_command'] if runs else [])
-        head += [f"model: {fields.get('antigravity-model') or 'inherit'}", 'mainAgent: false', 'subagent: true',
-                 'commandExecutionPolicy: sandbox', 'tools:'] + [f'  - {t}' for t in tools]
+        tools = ['read_file'] + (['write_file', 'edit_file'] if edits else []) + (['run_command'] if runs else [])
+        exec_policy = 'sandbox' if runs else 'off'
+        main_agent = 'true' if not edits else 'false'
+        head += [f"model: {fields.get('antigravity-model') or 'inherit'}", f'mainAgent: {main_agent}', 'subagent: true',
+                 f'commandExecutionPolicy: {exec_policy}', 'tools:'] + [f'  - {t}' for t in tools]
     return '---\n' + '\n'.join(head) + f'\n---\n<!-- {marker} -->\n\n' + body
 
 

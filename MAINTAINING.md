@@ -29,12 +29,12 @@ Delegation follows the supervisor rules in `AGENTS.md`. The audit adds its own [
 |---|---|---|---|---|
 | Claude Code | `Read, Grep, Glob, Edit, Write, Bash` | `Read, Grep, Glob, Bash` | `Read, Grep, Glob` | The delegating session's model |
 | Copilot CLI | `read, search, edit, execute` | `read, search, execute` | `read, search` | The CLI-selected model |
-| Antigravity | `view_file, grep_search, replace_file_content, run_command` | `view_file, grep_search, run_command` | `view_file, grep_search` | `inherit` |
+| Antigravity | `read_file, write_file, edit_file, run_command` | `read_file, run_command` | `read_file` | `inherit` |
 | Codex | No per-agent tool list | No per-agent tool list | `[features] shell_tool = false` | The parent session's model |
 
 - Model pins are role frontmatter keys: `claude-model`, `codex-model` (with `codex-effort`), `copilot-model` (which also sets `model-policy: required`), and `antigravity-model` (`inherit`, `flash`, or `pro`), with the pin's source as `model-source:`, which the sync leaves out.
 - Enforcement is best-effort. Codex cannot stop an agent editing files, and `sandbox_mode` in an agent file does not override the parent session. Copilot CLI ignores unknown tool names, so only documented aliases are used, with `strict-tools-list: true` and `include-custom-instructions: true`. Antigravity may hang a subagent whose `tools` names an unknown tool. Codex discovers `.codex/agents/*.toml` on its own.
-- Sources (checked 2026-11-13): Claude Code <https://code.claude.com/docs/en/sub-agents>; Codex <https://learn.chatgpt.com/docs/agent-configuration/subagents>; Copilot CLI <https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/create-custom-agents-for-cli> and <https://docs.github.com/en/copilot/reference/custom-agents-configuration>; Antigravity <https://antigravity.google/docs/subagents>.
+- Sources (Claude Code, Codex, Copilot CLI checked 2026-11-13; Antigravity checked 2026-12-01): Claude Code <https://code.claude.com/docs/en/sub-agents>; Codex <https://learn.chatgpt.com/docs/agent-configuration/subagents>; Copilot CLI <https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/create-custom-agents-for-cli> and <https://docs.github.com/en/copilot/reference/custom-agents-configuration>; Antigravity <https://antigravity.google/docs/subagents>.
 
 ## Workflow for a change
 1. Edit source files. For selective skills, edit `docs/procedures/<name>.md`, never `.agents/skills/` or `.claude/skills/`.
