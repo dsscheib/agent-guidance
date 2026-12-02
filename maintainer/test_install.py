@@ -282,6 +282,80 @@ def case_generated_table_boundaries(tmp):
            'a table quoted after a BOM-leading fence masked a missing tracked table: ' + out)
 
 
+def case_list_fence_table_boundaries(tmp):
+    baseline = tmp / 'list-fence-baseline'
+    baseline.mkdir()
+    install(baseline, '--tier', 'internal')
+    expected = json.loads((baseline / '.guidance.json').read_text())['agents_blocks']['routing']
+    opening = b'<!-- generated: routing -->\n'
+    closing = b'<!-- end generated: routing -->\n'
+    table = opening + expected.encode() + closing
+    local_table = opening + b'Project-owned example body.\n' + closing
+    ordered_example = b'2. ```\n   Code.\n   ```\n\n'
+    paragraph_continuation = b'2. This line does not start a list.\n'
+    cases = (
+        ('inline bullet', b'- ```\n  Code in a list.\n  ```\n\n', b'```'),
+        ('inline ordered', b'2. ~~~\n   Code in a list.\n   ~~~\n\n', b'~~~'),
+        ('separate unclosed', b'- An example\n\n  ```\n  No closing fence in this item.\n\n', b'```'),
+        ('nested item', b'- Examples\n  - ```\n    Nested code.\n    ```\n\n', b'```'),
+        ('tab indentation', b'-\t```\n\tTabbed code.\n\t```\n\n', b'```'),
+        ('lazy list paragraph', b'- An example\nA lazy continuation.\n  ```\n  Code.\n\n', b'```'),
+        ('lazy quote paragraph', b'> An example\nA lazy continuation.\n2. ```\n   Code.\n   ```\n\n', b'```'),
+        ('link definition', b'[ref]: /somewhere\n' + ordered_example, b'```'),
+        ('quoted reference title', b'[guide]: /guide "Team guide"\n' + ordered_example, b'```'),
+        ('balanced reference path', b'[guide]: /docs/(team(guide))\n' + ordered_example, b'```'),
+        ('escaped reference syntax', rb"[a\]b]: /docs/\(team 'Team guide'" + b'\n' + ordered_example, b'```'),
+        ('parenthesized reference title', b'[guide]: /guide (Team guide)\n' + ordered_example, b'```'),
+        ('multiline reference', b'[guide]:\n   </team guide>\n   "Team\n   guide"\n' + ordered_example, b'```'),
+        ('multiline reference label', b'# Guide\n[team\n guide]: /guide "Title"\n' + ordered_example, b'```'),
+        ('malformed reference title', b'[guide]: /guide "Title" trailing text\n' + paragraph_continuation, b'   ```'),
+        ('malformed reference path', b'[guide]: /docs/(team\n' + paragraph_continuation, b'   ```'),
+        ('malformed reference label', b'# Guide\n[team\n [guide]]: /guide\n' + paragraph_continuation, b'   ```'),
+        ('reference in paragraph', b'Paragraph text.\n[guide]: /guide "Title"\n' + paragraph_continuation, b'   ```'),
+        ('fence interrupts reference', b'[guide]: /guide "Unclosed title\n', b'```'),
+        ('raw HTML', b'<pre>\n```\n</pre>\n\n', b'```'),
+        ('multiline comment', b'<!-- Notes\n```\n-->\n\n', b'```'),
+        ('raw block tag', b'<details open>\n```\n</details>\n\n', b'```'),
+        ('complete tag at block start', b'<span class="label">\n```\n</span>\n\n', b'```'),
+        ('thematic break', b'- - -\n', b'  ```'),
+        ('ordered paragraph', b'Paragraph text.\n2. This line cannot start a list here.\n', b'   ```'),
+    )
+    for i, (label, prefix, fence) in enumerate(cases):
+        target = tmp / f'list-fence-{i}'
+        target.mkdir()
+        agents, record = target / 'AGENTS.md', target / '.guidance.json'
+        example = prefix + fence + b'\n' + local_table + fence + b'\n\n'
+        agents.write_bytes(example)
+        install(target, '--tier', 'internal')
+        expect(agents.read_bytes() == example, f'{label}: plain install rewrote a fenced example')
+        expect(json.loads(record.read_text())['agents_blocks'] == {}, f'{label}: install tracked a fenced example')
+
+        # Only the real table after the example may be rendered and tracked.
+        agents.write_bytes(example + local_table)
+        sync = run_manage(root, '--sync', str(target))
+        expect(sync.returncode == 0 and agents.read_bytes() == example + table,
+               f'{label}: sync must refresh only the real table: ' + sync.stderr)
+        expect(json.loads(record.read_text())['agents_blocks'] == {'routing': expected},
+               f'{label}: sync did not track the real table')
+        ok, out = check(target)
+        expect(ok, f'{label}: verifier did not accept the real table: ' + out)
+
+        # A fenced byte-for-byte copy of the recorded table cannot impersonate it.
+        agents.write_bytes(prefix + fence + b'\n' + table + fence + b'\n')
+        ok, out = check(target)
+        expect(not ok and 'routing table markers are missing' in out,
+               f'{label}: fenced copy hid a missing tracked table: ' + out)
+
+    # A complete inline tag cannot start an HTML block in the middle of a paragraph.
+    target = tmp / 'tag-in-paragraph'
+    target.mkdir()
+    prefix = b'Paragraph text.\n<span>\n```\nCode.\n```\n'
+    agents = target / 'AGENTS.md'
+    agents.write_bytes(prefix + local_table)
+    install(target, '--tier', 'internal')
+    expect(agents.read_bytes() == prefix + table, 'inline tag in a paragraph hid a real table')
+
+
 def case_guardrails(tmp):
     ent = tmp / 'guard-ent'
     ent.mkdir()
@@ -1164,6 +1238,7 @@ def case_v4_upgrade(tmp):
     quoted_agents = re.sub(r'(?ms)(^<!-- generated: (routing|procedures);[^\n]* -->\n.*?^<!-- end generated: \2 -->)',
                            r'```markdown\n\1\n```', package_agents)
     expect(quoted_agents.count('```markdown\n') == 2, 'expected to quote both package tables in the upgrade fixture')
+    quoted_agents = quoted_agents.replace('```markdown\n', '- ```\n  Local list example.\n  ```\n\n```\n', 1)
     custom_agents.write_text(quoted_agents + '\n# Custom Agents\n\nProject-owned rules without generated tables.\n')
     pkg_agents.write_text(package_agents.replace('release notes or changelogs.', 'release notes or template changelogs.'))
     pkg_runbooks = pkg / 'docs' / 'RUNBOOKS.md'
@@ -1579,13 +1654,22 @@ def case_neutrality_and_sync_constants():
         expect(m is None, f'{path}: neutrality leak ({m.group(0)})' if m else '')
     manage_src = (root / 'manage.py').read_text()
     verify_src = (root / 'scripts' / 'verify.py').read_text()
-    for name in ('SKILL_MARKER', 'AGENTS_TABLE_OPEN', 'FENCE_OPEN'):
-        marker_line = next(l for l in manage_src.splitlines() if l.startswith(f'{name} = '))
-        expect(marker_line in verify_src.splitlines(), f'scripts/verify.py {name} drifted from manage.py')
-    shared = ('unfenced_lines', 'agents_table_spans')
-    definitions = [{node.name: ast.dump(node, include_attributes=False) for node in ast.parse(source).body
-                    if isinstance(node, ast.FunctionDef) and node.name in shared}
-                   for source in (manage_src, verify_src)]
+    shared = ('SKILL_MARKER', 'AGENTS_TABLE_OPEN', 'FENCE_OPEN', 'LIST_ITEM', 'QUOTE_PREFIX', 'THEMATIC_BREAK',
+              'ATX_HEADING', 'SETEXT_HEADING', 'LINK_LABEL', 'RAW_HTML', 'HTML_BLOCK_TAG', 'HTML_COMPLETE_TAG',
+              'unfenced_lines', 'opening_fence', 'raw_html_end', 'container_line', 'starts_block',
+              'reference_continuation', 'link_destination_end', 'reference_definition_end',
+              'root_table_lines', 'agents_table_spans')
+    definitions = []
+    for source in (manage_src, verify_src):
+        selected = {}
+        for node in ast.parse(source).body:
+            if isinstance(node, ast.FunctionDef) and node.name in shared:
+                selected[node.name] = ast.dump(node, include_attributes=False)
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                name = node.targets[0].id
+                if name in shared:
+                    selected[name] = ast.dump(node.value, include_attributes=False)
+        definitions.append(selected)
     for name in shared:
         expect(name in definitions[0] and definitions[0][name] == definitions[1].get(name),
                f'scripts/verify.py {name} drifted from manage.py')
@@ -1650,6 +1734,7 @@ def main():
             case_selective_skills_and_sync,
             case_generated_tables_and_enterprise,
             case_generated_table_boundaries,
+            case_list_fence_table_boundaries,
             case_guardrails,
             case_exclusions_deps_rename_docs_timeouts,
             case_recorded_exclusions_and_walk_skips,

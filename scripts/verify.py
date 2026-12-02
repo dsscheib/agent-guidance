@@ -13,6 +13,29 @@ SKIP_DIRS = {'.git', '__pycache__', 'node_modules', 'target'}
 PLACEHOLDER = re.compile(r'\{\{[^}]+\}\}')
 LINK = re.compile(r'\]\(([^)\s]+)(?:\s+"[^"]*")?\)')
 FENCE_OPEN = re.compile(r'^ {0,3}(`{3,}|~{3,})(.*)$')
+LIST_ITEM = re.compile(r'^( {0,3})([-+*]|[0-9]{1,9}[.)])(?= |$)( *)')
+QUOTE_PREFIX = re.compile(r'^ {0,3}> ?')
+THEMATIC_BREAK = re.compile(r' {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})')
+ATX_HEADING = re.compile(r'^ {0,3}#{1,6}(?: |$)')
+SETEXT_HEADING = re.compile(r' {0,3}(?:=+|-+) *')
+LINK_LABEL = re.compile(r' {0,3}\[((?:\\[^\n]|\\(?=\n|$)|[^\[\]\\])*)(\]:|$)')
+# CommonMark's HTML blocks either have an explicit terminator or end at a blank line.
+RAW_HTML = (
+    (r'(?i)^ {0,3}<(?:pre|script|style|textarea)(?= |>|$)', r'(?i)</(?:pre|script|style|textarea)>'),
+    (r'^ {0,3}<!--', r'-->'),
+    (r'^ {0,3}<\?', r'\?>'),
+    (r'^ {0,3}<![A-Za-z]', r'>'),
+    (r'^ {0,3}<!\[CDATA\[', r'\]\]>'),
+)
+HTML_BLOCK_TAG = re.compile(
+    r'(?i)^ {0,3}</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd'
+    r'|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head'
+    r'|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param'
+    r'|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?= |/?>|$)')
+HTML_COMPLETE_TAG = re.compile(
+    r""" {0,3}(?:<(?!(?i:pre|script|style|textarea)(?= |/?>))[A-Za-z][A-Za-z0-9-]*"""
+    r"""(?: +[A-Za-z_:][A-Za-z0-9:._-]*(?: *= *(?:[^"'=<>`\x00-\x20]+|'[^']*'|"[^"]*"))?)* */?>"""
+    r"""|</[A-Za-z][A-Za-z0-9-]* *>) *""")
 INLINE_CODE = re.compile(r'`[^`\n]*`')
 DATED = re.compile(r'\b20\d\d-\d\d-\d\d\b')
 HEADING = re.compile(r'^#{1,6} .*$', re.M)
@@ -62,13 +85,200 @@ def strip_fences(text):
     return '\n'.join(unfenced_lines(text.splitlines()))
 
 
+def opening_fence(line):
+    match = FENCE_OPEN.match(line)
+    if match and (match[1][0] == '~' or '`' not in match[2]):
+        return match[1]
+    return ''
+
+
+def raw_html_end(line, paragraph):
+    for start, end in RAW_HTML:
+        if re.match(start, line):
+            return end
+    if HTML_BLOCK_TAG.match(line) or (not paragraph and HTML_COMPLETE_TAG.fullmatch(line)):
+        return r'^ *$'
+    return ''
+
+
+def container_line(line, width):
+    if width is None:
+        quote = QUOTE_PREFIX.match(line)
+        return line[quote.end():] if quote else None
+    return line[width:] if line.startswith(' ' * width) or not line.strip(' ') else None
+
+
+def starts_block(line):
+    # At this point there is no open paragraph at the new container depth.
+    return (opening_fence(line) or QUOTE_PREFIX.match(line) or LIST_ITEM.match(line)
+            or THEMATIC_BREAK.fullmatch(line) or ATX_HEADING.match(line) or raw_html_end(line, paragraph=True))
+
+
+def reference_continuation(lines, index, containers):
+    if index >= len(lines):
+        return ''
+    line = lines[index].expandtabs(4)
+    for width in containers:
+        inner = container_line(line, width)
+        if inner is None:  # A reference can use a lazy paragraph continuation.
+            break
+        line = inner
+    return line if line.strip(' ') and not starts_block(line) else ''
+
+
+def link_destination_end(line):
+    if line.startswith('<'):
+        match = re.match(r'<(?:\\[<>\\]|[^<>\\]|\\(?![<>\\]))*>', line)
+        return match.end() if match else None
+    depth, index = 0, 0
+    while index < len(line) and ' ' < line[index] != '\x7f':
+        char = line[index]
+        if char == '\\' and index + 1 < len(line) and line[index + 1] in '\\()':
+            index += 2
+            continue
+        if char == '(':
+            depth += 1
+        elif char == ')':
+            depth -= 1
+            if depth < 0:
+                return None
+        index += 1
+    return index if index and not depth else None
+
+
+def reference_definition_end(lines, index, line, containers):
+    """Return the last consumed line for a reference at the start of a block."""
+    while True:
+        label = LINK_LABEL.match(line)
+        if not label or len(label[1]) > 999:
+            return None
+        if label[2]:
+            break
+        index += 1
+        continued = reference_continuation(lines, index, containers)
+        if not continued:
+            return None
+        line += '\n' + continued
+    if not label[1].strip(' \n'):
+        return None
+    line = line[label.end():].lstrip(' ')
+    if not line:
+        index += 1
+        line = reference_continuation(lines, index, containers).lstrip(' ')
+    end = link_destination_end(line)
+    if end is None or (end < len(line) and line[end] != ' '):
+        return None
+
+    title = line[end:].lstrip(' ')
+    fallback = None
+    if not title:
+        fallback = index  # A different line can be an optional title, or a new block.
+        index += 1
+        title = reference_continuation(lines, index, containers).lstrip(' ')
+    if not title or title[0] not in '\'"(':
+        return fallback
+
+    closer = ')' if title[0] == '(' else title[0]
+    title = title[1:]
+    while True:
+        pos = 0
+        while pos < len(title):
+            char = title[pos]
+            if char == closer:
+                return fallback if title[pos + 1:].strip(' ') else index
+            if char == '(' and closer == ')':
+                return fallback
+            pos += 2 if char == '\\' else 1
+        index += 1
+        title = reference_continuation(lines, index, containers)
+        if not title:
+            return fallback
+
+
+def root_table_lines(lines):
+    """Keep original column-zero marker candidates outside literal examples."""
+    # Track only the block context that affects marker and fence recognition.
+    # An integer is a list item's continuation indent. None is a block quote.
+    containers = []
+    fence, html_end, paragraph = '', '', False
+    reference_end = -1
+    for index, original in enumerate(lines):
+        if index <= reference_end:
+            yield ''
+            continue
+        line = original.expandtabs(4)  # Tab stops affect indentation, not the returned bytes.
+        for depth, width in enumerate(containers):
+            inner = container_line(line, width)
+            if inner is not None:
+                line = inner
+            else:
+                # An unprefixed paragraph continuation stays in its old container.
+                if paragraph and line.strip(' ') and not starts_block(line):
+                    break
+                del containers[depth:]
+                fence, html_end, paragraph = '', '', False
+                break
+        else:
+            depth = len(containers)
+
+        if depth < len(containers):
+            yield ''  # Lazy continuation of the previous container's paragraph.
+            continue
+        if fence:
+            if re.fullmatch(rf' {{0,3}}{fence[0]}{{{len(fence)},}} *', line):
+                fence = ''
+            yield ''
+            continue
+        if html_end:
+            if re.search(html_end, line):
+                html_end = ''
+            yield ''
+            continue
+
+        # Peel new prefixes. A thematic break takes precedence over a list marker.
+        while True:
+            quote = QUOTE_PREFIX.match(line)
+            if quote:
+                containers.append(None)
+                line, paragraph = line[quote.end():], False
+                continue
+            setext = paragraph and SETEXT_HEADING.fullmatch(line)
+            thematic = THEMATIC_BREAK.fullmatch(line)
+            item = LIST_ITEM.match(line) if not (setext or thematic) else None
+            if not item:
+                break
+            lead, marker, padding = item.groups()
+            empty = item.end() == len(line)
+            if paragraph and (empty or (len(marker) > 1 and marker[:-1] != '1')):
+                break
+            # A blank item or more than four spaces uses just one space of list padding.
+            width = len(lead) + len(marker) + (1 if empty or len(padding) > 4 else len(padding))
+            containers.append(width)
+            line, paragraph = line[width:], False
+
+        fence = opening_fence(line)
+        raw_end = raw_html_end(line, paragraph) if not fence else ''
+        html_end = raw_end if raw_end and not re.search(raw_end, line) else ''
+        if fence or raw_end or setext or thematic or ATX_HEADING.match(line) or not line.strip(' '):
+            paragraph = False
+        elif not line.startswith('    '):
+            end = reference_definition_end(lines, index, line, containers) if not paragraph else None
+            if end is not None:
+                reference_end = end
+            else:
+                paragraph = True
+        # The package's marker comments are themselves single-line HTML blocks.
+        yield original if not (containers or fence) else ''
+
+
 def agents_table_spans(text):
     """Yield real table names, body offsets, and opening marker line endings."""
     # Keep in sync with manage.py in the template repository.
     offset = 1 if text.startswith('\ufeff') else 0  # Ignore the BOM for parsing, not for source offsets.
     raw_lines = list(StringIO(text[offset:], newline=''))  # Markdown uses LF, CRLF, or CR.
     pending = None
-    for raw, line in zip(raw_lines, unfenced_lines(raw.rstrip('\r\n') for raw in raw_lines)):
+    lines = [raw.rstrip('\r\n') for raw in raw_lines]
+    for raw, line in zip(raw_lines, root_table_lines(lines)):
         start, offset = offset, offset + len(raw)
         if not line.startswith(('<!-- generated:', '<!-- end generated:')):
             continue
