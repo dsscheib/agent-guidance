@@ -272,8 +272,8 @@
       "path": "AGENTS.md",
       "kind": "entry",
       "module": "core",
-      "bytes": 6983,
-      "sha256": "d7d23f74165222c8f8e5d537e1ced6ae23c12e6dfaedeea227a794251952e0a8"
+      "bytes": 6929,
+      "sha256": "52897ebaddf5c7c3dc0568e0db7a604f58dc1f63422c9418e36c0877b7e00fe1"
     },
     {
       "path": "CLAUDE.md",
@@ -329,8 +329,8 @@
       "path": "scripts/verify.py",
       "kind": "tooling",
       "module": "core",
-      "bytes": 38693,
-      "sha256": "090abe6e2469d9ff2def646ecbb1683a474dcef06566dad5ead4157c00f48e2e"
+      "bytes": 39817,
+      "sha256": "b6712067948c5023d085d97c786837d73d49d5214b10a1067177957af465239d"
     },
     {
       "path": "scripts/hooks/pre-commit",
@@ -371,8 +371,8 @@
       "path": "docs/procedures/release-review.md",
       "kind": "procedure",
       "module": "release-review",
-      "bytes": 3585,
-      "sha256": "fc70ed677a9837fad01210942dfe03d4d4fa27f3fd2880b898e27e40ac19fa74"
+      "bytes": 3489,
+      "sha256": "1582a31ce6e940985480bca38d69d6e8d933a3bb836289d1a338ec49a1cb121d"
     },
     {
       "path": "docs/VERIFICATION_MATRIX.md",

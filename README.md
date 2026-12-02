@@ -22,7 +22,16 @@ For a new project:
 
    Fresh installs omit optional sections that do not apply (such as `## Release qualification profile` below `production`). Running `--install` again never overwrites customized files without `--force`; it updates `.guidance.json`, refreshes generated tables inside `AGENTS.md`, adds applicable sections and inventory rows in `PROJECT_PROFILE.md`, updates unmodified guardrail files when modules change, preserves custom sections appended to `AGENTS.md` (such as an `agent-team` install), and refuses without upgrading if run from a different guidance commit (use `--plan-upgrade`).
 
-2. **Add specialist subagents (recommended):** install [agent-team](https://github.com/dsscheib/agent-team) (`bootstrap.py --project /path/to/project --with-agents-md --apply`) after this installer so `manage.py --install` writes the template `AGENTS.md` first and `agent-team` appends to it (if `agent-team` runs first and writes `AGENTS.md`, `--install` keeps that existing file and asks you to merge by hand or rerun with `--force` before re-applying `--with-agents-md`). `manage.py --sync DIR` and `--plan-upgrade` preserve sections appended at the end of `AGENTS.md` on v3/v4 installs (appended sections on v2 installs come back as a conflict to merge by hand) and leave project specialist files in `.{claude,codex,github,agents}/agents` alone.
+2. **Add specialist subagents (recommended):** install this guidance first, then run [agent-team](https://github.com/dsscheib/agent-team) with a preset or roles. For example, from the team checkout:
+
+   ```sh
+   python3 bootstrap.py --project /path/to/project --platforms claude antigravity codex copilot \
+     --preset software-lean --with-agents-md --apply
+   ```
+
+   When selecting a subset, use the same clients in guidance's `--tools` and the team's `--platforms`. Add `--with-skills` for the team's domain skills. The team appends managed delegation guidance to `AGENTS.md` and puts client-specific escalation notes in `docs/agent-team/`. If the team's `--check` reports the existing Claude import as untracked, use the same team options with `--refresh-managed` to preview adoption, then add `--apply` after reviewing the preview.
+
+   If the team ran first with `--with-agents-md`, this installer preserves the existing `AGENTS.md`. A passing structural verifier does not mean the guidance rules were merged. Install guidance with the same tier, features and tools in a disposable directory, then incorporate its rules and generated blocks into the project's `AGENTS.md`. Keep local instructions outside the team's marked blocks and leave the blocks intact. Resolve duplicate starter rules instead of copying two instruction sets. Run `python3 manage.py --sync /path/to/project` to regenerate and track the merged blocks, then run the project verifier and the team's `--check` with the original selection. Do not use `--force` for this merge. On v3/v4 upgrades, the planner preserves appended content where the merge is clean. Resolve conflicts by hand, including appended content from v2 installs. Guidance sync and upgrades leave separately installed specialist profiles and domain skills alone.
 
 3. **Fill [PROJECT_PROFILE.md](PROJECT_PROFILE.md):** ask your agent to inspect the repo, fill inferable values above `## Command inventory` as `Proposed — inferred from <file>`, mark inapplicable inventory rows `Proposed: Not applicable: <reason>`, ask you the remaining decisions in one batch, and confirm:
 

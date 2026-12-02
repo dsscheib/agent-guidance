@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Tier-aware install, verifier, selective-skill, agent-team interop, and upgrade tests (v4.0)."""
 from pathlib import Path
-import json, os, re, shutil, subprocess, sys, tempfile
+import ast, json, os, re, runpy, shutil, subprocess, sys, tempfile, tomllib
 
 root = Path(__file__).resolve().parent.parent
 manifest = json.loads((root / 'PACKAGE_MANIFEST.json').read_text())
 module_of = {e['path']: e.get('module') for e in manifest['files']}
-AGENT_TEAM_BOOTSTRAP = Path(os.environ.get('AGENT_TEAM_BOOTSTRAP') or (root.parent / 'agent-team' / 'bootstrap.py'))
+AGENT_TEAM_OVERRIDE = os.environ.get('AGENT_TEAM_BOOTSTRAP')
+AGENT_TEAM_BOOTSTRAP = Path(AGENT_TEAM_OVERRIDE or (root.parent / 'agent-team' / 'bootstrap.py')).resolve()
 problems = []
 
 
@@ -210,6 +211,75 @@ def case_generated_tables_and_enterprise(tmp):
     (target / '.guidance.json').write_text(guidance_copy)
     ok, out = check(target)
     expect(ok, 'scripts/verify.py failed after restoring .guidance.json: ' + out)
+
+
+def case_generated_table_boundaries(tmp):
+    baseline = tmp / 'marker-baseline'
+    baseline.mkdir()
+    install(baseline, '--tier', 'internal')
+    expected = json.loads((baseline / '.guidance.json').read_text())['agents_blocks']['routing']
+    opening = b'<!-- generated: routing; rows in PACKAGE_MANIFEST.json -->\r\n'
+    closing = b'<!-- end generated: routing -->\r\n'
+    routing = opening + expected.replace('\n', '\r\n').encode() + closing
+    examples = (b'# Project-owned instructions\r\n\r\n'
+                b'   ````markdown\r\n```\r\nQuoted Unicode separator\xe2\x80\xa8````\r\n'
+                + routing + b'   ````\r\n\r\n'
+                b'<!-- generated: local -->\nCaf\xc3\xa9 instructions.\n<!-- end generated: local -->\n\n'
+                b'Inline <!-- generated: procedures -->\nLocal example.\n<!-- end generated: procedures --> inline\n\n'
+                b'<!-- generated: procedures -->\nKeep this unmatched example.\n<!-- end generated: local -->\n\n')
+    tail = b'Project-owned ending without a newline.'
+    target = tmp / 'marker-boundaries'
+    target.mkdir()
+    agents, record = target / 'AGENTS.md', target / '.guidance.json'
+    agents.write_bytes(examples + tail)
+    install(target, '--tier', 'internal')
+    expect(agents.read_bytes() == examples + tail, '--install changed project-owned AGENTS.md bytes outside real tables')
+    expect(json.loads(record.read_text())['agents_blocks'] == {}, '--install adopted an AGENTS.md marker example')
+
+    # A real block can itself contain an illustrative closing marker. Ignore it and replace the whole real body.
+    stale = opening + b'~~~markdown\r\n<!-- end generated: routing -->\r\n~~~\r\nOld body.\r\n' + closing
+    agents.write_bytes(examples + stale + tail)
+    sync = run_manage(root, '--sync', str(target))
+    expect(sync.returncode == 0 and agents.read_bytes() == examples + routing + tail,
+           '--sync failed to refresh only the real AGENTS.md body without changing surrounding bytes: ' + sync.stderr)
+    expect(json.loads(record.read_text())['agents_blocks'] == {'routing': expected}, '--sync tracked the wrong tables')
+    ok, out = check(target)
+    expect(ok, 'verifier did not ignore fenced duplicate AGENTS.md markers: ' + out)
+
+    agents.write_bytes(examples + tail)
+    sync = run_manage(root, '--sync', str(target))
+    expect(sync.returncode == 0 and agents.read_bytes() == examples + tail,
+           '--sync changed examples while a recorded table was missing: ' + sync.stderr)
+    ok, out = check(target)
+    expect(not ok and 'routing table markers are missing' in out,
+           'fenced AGENTS.md example masked loss of a recorded table: ' + out)
+
+    bom = b'\xef\xbb\xbf'
+    quoted = tmp / 'marker-bom-quoted'
+    quoted.mkdir()
+    quoted_agents = quoted / 'AGENTS.md'
+    quoted_bytes = bom + b'~~~markdown\r\n' + opening + b'Keep this quoted body.\r\n' + closing + b'~~~\r\n' + tail
+    quoted_agents.write_bytes(quoted_bytes)
+    install(quoted, '--tier', 'internal')
+    expect(quoted_agents.read_bytes() == quoted_bytes, 'BOM hid first fence opener and caused an AGENTS.md overwrite')
+    expect(json.loads((quoted / '.guidance.json').read_text())['agents_blocks'] == {},
+           'install adopted a table inside a BOM-leading fence')
+
+    real = tmp / 'marker-bom-real'
+    real.mkdir()
+    real_agents = real / 'AGENTS.md'
+    real_agents.write_bytes(bom + stale + tail)
+    install(real, '--tier', 'internal')
+    expect(real_agents.read_bytes() == bom + routing + tail,
+           'install did not refresh a BOM-leading table while preserving its BOM and CRLF')
+    expect(json.loads((real / '.guidance.json').read_text())['agents_blocks'] == {'routing': expected},
+           'install did not track a BOM-leading table')
+    ok, out = check(real)
+    expect(ok, 'verifier did not recognize a BOM-leading table: ' + out)
+    real_agents.write_bytes(bom + b'~~~markdown\r\n' + routing + b'~~~\r\n' + tail)
+    ok, out = check(real)
+    expect(not ok and 'routing table markers are missing' in out,
+           'a table quoted after a BOM-leading fence masked a missing tracked table: ' + out)
 
 
 def case_guardrails(tmp):
@@ -845,38 +915,153 @@ def case_tools_and_default_and_broken(tmp):
            + r_hook.stdout + r_hook.stderr)
 
 
+TEAM_PROFILES = {
+    'claude': '.claude/agents/{}.md',
+    'codex': '.codex/agents/{}.toml',
+    'copilot': '.github/agents/{}.agent.md',
+    'antigravity': '.agents/agents/{}.md',
+}
+TEAM_ROLES = ('implementer', 'auditor-advisor', 'cad-engineer')
+TEAM_BLOCK = re.compile(rb'^<!-- agent-team:begin ([a-z0-9-]+) -->\n.*?^<!-- agent-team:end \1 -->\n', re.M | re.S)
+TEAM_SHIM = b'<!-- agent-team:begin agents-import -->\n@AGENTS.md\n<!-- agent-team:end agents-import -->\n'
+
+
+def run_team(target, *args):
+    return subprocess.run([sys.executable, '-B', str(AGENT_TEAM_BOOTSTRAP), '--project', str(target.resolve()),
+                           '--platforms', *TEAM_PROFILES, '--roles', *TEAM_ROLES,
+                           '--with-agents-md', '--with-skills', *args], capture_output=True, text=True)
+
+
+def snapshot(target, paths):
+    return {p: (target / p).read_bytes() if (target / p).is_file() else None for p in paths}
+
+
+def team_snapshot(target):
+    paths = ['.agent-team.json', 'CLAUDE.md']
+    paths += [fmt.format(role) for fmt in TEAM_PROFILES.values() for role in TEAM_ROLES]
+    paths += [f'docs/agent-team/escalation-{platform}.md' for platform in TEAM_PROFILES]
+    paths += [f'{folder}/skills/{name}/SKILL.md' for folder in ('.agents', '.claude')
+              for name in ('database-migrations', 'freecad-enclosure-design')]
+    files = snapshot(target, paths)
+    missing = [path for path, content in files.items() if not content]
+    expect(not missing, f'{target.name}: missing or empty agent-team output: {missing}')
+    blocks = [match.group() for match in TEAM_BLOCK.finditer((target / 'AGENTS.md').read_bytes())]
+    expect(len(blocks) == 2 and b'## Agent delegation\n' in blocks[0] and b'## Mechanical (FreeCAD)\n' in blocks[1],
+           f'{target.name}: expected both marked agent-team blocks in AGENTS.md')
+    return files, blocks
+
+
+def check_interop(target, phase):
+    ok, out = check(target)
+    expect(ok, f'{phase}: guidance verify failed: {out}')
+    result = run_team(target, '--check')
+    expect(result.returncode == 0, f'{phase}: agent-team --check failed: {result.stdout}{result.stderr}')
+
+
 def case_agent_team_interop(tmp):
     if not AGENT_TEAM_BOOTSTRAP.is_file():
-        print(f'SKIP: agent-team interop test ({AGENT_TEAM_BOOTSTRAP} not found; set AGENT_TEAM_BOOTSTRAP to run)')
+        if AGENT_TEAM_OVERRIDE:
+            expect(False, f'AGENT_TEAM_BOOTSTRAP was set but not found: {AGENT_TEAM_BOOTSTRAP}')
+        else:
+            print(f'SKIP: agent-team interop test ({AGENT_TEAM_BOOTSTRAP} not found; set AGENT_TEAM_BOOTSTRAP to run)')
         return False
-    # Order 1: agent-guidance first, then agent-team
-    p1 = tmp / 'interop-1'
+    p1 = tmp / 'guidance-first'
     p1.mkdir()
-    install(p1, '--tier', 'production')
-    r1 = subprocess.run([sys.executable, str(AGENT_TEAM_BOOTSTRAP), '--project', str(p1),
-                         '--platforms', 'claude', 'codex', '--roles', 'auditor-advisor', 'backend', '--with-agents-md', '--apply'],
-                        capture_output=True, text=True)
-    expect(r1.returncode == 0, 'agent-team bootstrap failed (order 1): ' + r1.stdout + r1.stderr)
-    ok, out = check(p1)
-    expect(ok, 'scripts/verify.py failed after agent-team bootstrap (order 1): ' + out)
-    expect('## Model escalation' in (p1 / 'AGENTS.md').read_text(), 'agent-team did not append Model escalation to AGENTS.md')
-    # Re-sync and confirm project specialist agents and appended AGENTS.md sections stay intact.
-    run_manage(root, '--sync', str(p1))
-    expect('## Model escalation' in (p1 / 'AGENTS.md').read_text(), '--sync DIR dropped agent-team Model escalation section')
-    expect((p1 / '.claude/agents/auditor-advisor.md').is_file() and (p1 / '.codex/agents/backend.toml').is_file(),
-           '--sync DIR deleted agent-team specialist agents')
+    install(p1, '--tier', 'internal')
+    agents = p1 / 'AGENTS.md'
+    guidance = agents.read_bytes()
+    r1 = run_team(p1, '--apply')
+    expect(r1.returncode == 0, 'guidance-first: agent-team bootstrap failed: ' + r1.stdout + r1.stderr)
+    if r1.returncode:
+        return
+    expect(agents.read_bytes().startswith(guidance), 'agent-team install modified existing guidance rules')
+    expect((p1 / 'CLAUDE.md').read_bytes() == b'@AGENTS.md\n', 'agent-team install changed the existing Claude import')
 
-    # Order 2: agent-team first, then agent-guidance
-    p2 = tmp / 'interop-2'
+    # The exact unmarked import from guidance is only tracked after explicit adoption.
+    untracked = run_team(p1, '--check')
+    expect(untracked.returncode == 1 and re.search(r'^LEGACY OR UNTRACKED +CLAUDE\.md \[agents-import\]$',
+                                                   untracked.stdout, re.M),
+           'team check should report the exact untracked Claude import: ' + untracked.stdout + untracked.stderr)
+    refresh = run_team(p1, '--refresh-managed', '--apply')
+    expect(refresh.returncode == 0 and (p1 / 'CLAUDE.md').read_bytes() == TEAM_SHIM,
+           'refresh did not adopt the Claude import exactly once: ' + refresh.stdout + refresh.stderr)
+    before = team_snapshot(p1)
+    check_interop(p1, 'guidance-first after shim adoption')
+
+    install(p1, '--tier', 'internal')
+    install(p1, '--tier', 'production')
+    synced = run_manage(root, '--sync', str(p1))
+    expect(synced.returncode == 0, 'guidance --sync failed: ' + synced.stdout + synced.stderr)
+    expect(team_snapshot(p1) == before, 'guidance reinstall, tier expansion or sync changed agent-team outputs')
+    check_interop(p1, 'guidance-first after reinstall, tier expansion and sync')
+
+    # Both packages ship native skill files, but neither may change the other's files.
+    skills = ('database-migrations', 'freecad-enclosure-design', 'release-review', 'release-readiness')
+    skill_paths = [f'{folder}/skills/{skill}/SKILL.md' for folder in ('.agents', '.claude') for skill in skills]
+    skill_content = snapshot(p1, skill_paths)
+    for skill in skills:
+        expect(bool(skill_content[f'.agents/skills/{skill}/SKILL.md']) and
+               skill_content[f'.agents/skills/{skill}/SKILL.md'] == skill_content[f'.claude/skills/{skill}/SKILL.md'],
+               f'portable skill lost or differs between the two skill roots: {skill}')
+    preserved = snapshot(p1, [*skill_paths, 'AGENTS.md', 'CLAUDE.md', '.guidance.json',
+                              'PROJECT_PROFILE.md', 'scripts/verify.py'])
+    refresh = run_team(p1, '--refresh-managed', '--apply')
+    expect(refresh.returncode == 0 and snapshot(p1, preserved) == preserved,
+           'team refresh of current outputs changed guidance or portable skills: ' + refresh.stdout + refresh.stderr)
+    check_interop(p1, 'guidance-first after team refresh')
+
+    p2 = tmp / 'team-first'
     p2.mkdir()
-    r2 = subprocess.run([sys.executable, str(AGENT_TEAM_BOOTSTRAP), '--project', str(p2),
-                         '--platforms', 'claude', 'codex', '--roles', 'auditor-advisor', '--with-agents-md', '--apply'],
-                        capture_output=True, text=True)
-    expect(r2.returncode == 0, 'agent-team bootstrap failed (order 2): ' + r2.stdout + r2.stderr)
-    install(p2, '--tier', 'production')
-    expect('## Model escalation' in (p2 / 'AGENTS.md').read_text(), 'install without --force clobbered agent-team Model escalation section')
+    r2 = run_team(p2, '--apply')
+    expect(r2.returncode == 0, 'team-first: agent-team bootstrap failed: ' + r2.stdout + r2.stderr)
+    if r2.returncode:
+        return
+    project_rule = b'## Local rule\n\nKeep the sample input fixed.\n'
+    team_agents = p2 / 'AGENTS.md'
+    original_agents = team_agents.read_bytes() + b'\n' + project_rule
+    team_agents.write_bytes(original_agents)
+    before = team_snapshot(p2)
+    installed = install(p2, '--tier', 'production')
+    expect('AGENTS.md' in plan_section(installed.stdout, 'Skipped existing files') and
+           team_agents.read_bytes() == original_agents,
+           'team-first: guidance should report the existing AGENTS.md and preserve it for manual merge')
+    expect('without installing the package rules or tables' in installed.stdout and
+           'A passing project verifier does not confirm this merge.' in installed.stdout,
+           'team-first: install must explain the pending merge and that structural verification does not prove it')
+    expect(team_snapshot(p2) == before, 'team-first: guidance install changed existing team outputs')
+    team_check = run_team(p2, '--check')
+    expect(team_check.returncode == 0, 'team-first: install broke agent-team --check: ' + team_check.stdout + team_check.stderr)
+    record_path = p2 / '.guidance.json'
+    record = json.loads(record_path.read_bytes())
+    expect(record['agents_blocks'] == {}, 'team-first: guidance must not track tables absent from project AGENTS.md')
+
+    # Represent the user's manual merge: keep their rules and the existing managed blocks.
+    guidance_start = agents.read_bytes().split(b'<!-- agent-team:begin delegation -->', 1)[0]
+    team_blocks = b'\n'.join(before[1])
+    team_agents.write_bytes(guidance_start.rstrip() + b'\n\n' + project_rule + b'\n' + team_blocks)
+    synced = run_manage(root, '--sync', str(p2))
+    updated = json.loads(record_path.read_bytes())
+    expect(synced.returncode == 0 and set(updated['agents_blocks']) == {'routing', 'procedures'},
+           'team-first: --sync did not track the manually merged guidance tables: ' + synced.stdout + synced.stderr)
+    expect({**updated, 'agents_blocks': {}} == record,
+           'team-first: --sync changed other guidance provenance when tracking tables')
+    expect(team_snapshot(p2) == before and project_rule in team_agents.read_bytes(),
+           'team-first: --sync of manually merged guidance changed team outputs or project rule')
+    check_interop(p2, 'team-first after manual integration and sync')
+
+    complete_agents = team_agents.read_bytes()
+    without_routing = re.sub(rb'^<!-- generated: routing\b[^\n]*-->\n.*?^<!-- end generated: routing -->\n',
+                             b'', complete_agents, count=1, flags=re.M | re.S)
+    team_agents.write_bytes(without_routing)
+    run_manage(root, '--sync', str(p2))
     ok, out = check(p2)
-    expect(ok, 'scripts/verify.py failed after agent-guidance install (order 2): ' + out)
+    expect(not ok and 'AGENTS.md routing table markers are missing' in out,
+           'team-first: sync let a previously tracked guidance table disappear unnoticed: ' + out)
+    install(p2, '--tier', 'enterprise')
+    ok, out = check(p2)
+    expect(not ok and 'AGENTS.md routing table markers are missing' in out,
+           'team-first: expanding guidance erased evidence of a missing tracked table: ' + out)
+    team_agents.write_bytes(complete_agents)
 
 
 def case_v4_upgrade(tmp):
@@ -892,6 +1077,13 @@ def case_v4_upgrade(tmp):
     r = subprocess.run([sys.executable, '-B', str(pkg / 'manage.py'), '--install', str(target), '--tier', 'internal'],
                        cwd=pkg, capture_output=True, text=True)
     expect(r.returncode == 0, 'scratch v4 install failed: ' + r.stdout + r.stderr)
+    team_before = None
+    if AGENT_TEAM_BOOTSTRAP.is_file():
+        team_install = run_team(target, '--refresh-managed', '--apply')
+        expect(team_install.returncode == 0, 'scratch v4 agent-team install failed: ' + team_install.stdout + team_install.stderr)
+        if team_install.returncode == 0:
+            team_before = team_snapshot(target)
+            check_interop(target, 'v4 before guidance upgrade')
     (target / 'docs/OPEN_WORK.md').write_text('| OW-1 | Open | item | — |\n')
     agents = target / 'AGENTS.md'
     agents.write_text(agents.read_text() + '\n## Team local rule\nAlways benchmark SQLite WAL.\n')
@@ -917,9 +1109,23 @@ def case_v4_upgrade(tmp):
     expect('DESIGN_DOC.md' in plan_section(plan.stdout, 'Review'), 'customized DESIGN_DOC.md should go to Review:\n' + plan.stdout)
     applied = subprocess.run(['git', 'apply', str(patch)], cwd=target, capture_output=True, text=True)
     expect(applied.returncode == 0, 'v4 patch apply failed: ' + applied.stderr)
+    sync = subprocess.run([sys.executable, '-B', str(pkg / 'manage.py'), '--sync', str(target)],
+                          cwd=pkg, capture_output=True, text=True)
+    expect(sync.returncode == 0, 'v4 sync after upgrade failed: ' + sync.stdout + sync.stderr)
     chk = subprocess.run([sys.executable, '-B', str(pkg / 'manage.py'), '--check-upgrade', str(target), '--since', 'HEAD'],
                          cwd=pkg, capture_output=True, text=True)
     expect(chk.returncode == 0 and 'nothing lost' in chk.stdout, '--check-upgrade failed cleanly: ' + chk.stdout + chk.stderr)
+    if team_before is not None:
+        expect(team_snapshot(target) == team_before, 'guidance v4 upgrade changed agent-team outputs')
+        check_interop(target, 'v4 after guidance upgrade')
+        audit = subprocess.run([sys.executable, '-B', str(AGENT_TEAM_BOOTSTRAP), '--project', str(target.resolve()),
+                                '--audit-team'], capture_output=True, text=True)
+        expect(audit.returncode == 0 and not re.search(r'^  (DUPLICATE NAME|INVALID|KNOWN DRIFT)\b', audit.stdout, re.M),
+               'v4 team inventory reported profile or skill issues: ' + audit.stdout + audit.stderr)
+        for tool in TEAM_PROFILES:
+            row = re.search(rf'^  {tool}\s+\(\s*{len(TEAM_ROLES)}\): (.+)$', audit.stdout, re.M)
+            expect(row is not None and set(row.group(1).split(', ')) == set(TEAM_ROLES),
+                   f'v4 team inventory lost {tool} roles: ' + audit.stdout)
     # Deleting OPEN_WORK item fails --check-upgrade.
     (target / 'docs/OPEN_WORK.md').write_text('| Item | Status | Summary | Blocker |\n|---|---|---|---|\n')
     chk_bad = subprocess.run([sys.executable, '-B', str(pkg / 'manage.py'), '--check-upgrade', str(target), '--since', 'HEAD'],
@@ -951,6 +1157,15 @@ def case_v4_upgrade(tmp):
     expect(ok and json.loads((custom / '.guidance.json').read_text())['agents_blocks'] == {},
            'same-rev --plan-upgrade broke custom AGENTS.md: ' + cout)
 
+    # Merge a real upstream rule change adjacent to neither table. The project's fenced copies
+    # must survive the merge without being adopted as managed tables in the proposed record.
+    custom_agents = custom / 'AGENTS.md'
+    package_agents = pkg_agents.read_text()
+    quoted_agents = re.sub(r'(?ms)(^<!-- generated: (routing|procedures);[^\n]* -->\n.*?^<!-- end generated: \2 -->)',
+                           r'```markdown\n\1\n```', package_agents)
+    expect(quoted_agents.count('```markdown\n') == 2, 'expected to quote both package tables in the upgrade fixture')
+    custom_agents.write_text(quoted_agents + '\n# Custom Agents\n\nProject-owned rules without generated tables.\n')
+    pkg_agents.write_text(package_agents.replace('release notes or changelogs.', 'release notes or template changelogs.'))
     pkg_runbooks = pkg / 'docs' / 'RUNBOOKS.md'
     pkg_runbooks.write_text(pkg_runbooks.read_text() + '\n<!-- upstream runbook note -->\n')
     um3 = subprocess.run([sys.executable, '-B', str(pkg / 'manage.py'), '--update-manifest'], cwd=pkg, capture_output=True, text=True)
@@ -960,15 +1175,20 @@ def case_v4_upgrade(tmp):
     cp2 = tmp / 'custom-next.patch'
     p2 = subprocess.run([sys.executable, '-B', str(pkg / 'manage.py'), '--plan-upgrade', str(custom), '--patch', str(cp2)],
                         cwd=pkg, capture_output=True, text=True)
-    expect(p2.returncode == 0 and 'docs/RUNBOOKS.md' in plan_section(p2.stdout, 'Replace'),
+    expect(p2.returncode == 0 and 'docs/RUNBOOKS.md' in plan_section(p2.stdout, 'Replace')
+           and 'AGENTS.md' in plan_section(p2.stdout, 'Merge'),
            'next-rev custom AGENTS.md plan failed: ' + p2.stdout + p2.stderr)
     ap2 = subprocess.run(['git', 'apply', str(cp2)], cwd=custom, capture_output=True, text=True)
     expect(ap2.returncode == 0, 'next-rev custom AGENTS.md apply failed: ' + ap2.stderr)
+    expect(json.loads((custom / '.guidance.json').read_text())['agents_blocks'] == {},
+           'upgrade recorded a fenced AGENTS.md example as a managed block')
+    upgraded_agents = custom_agents.read_bytes()
+    expect(b'notes or template changelogs.' in upgraded_agents, 'upgrade skipped the upstream AGENTS.md rule change')
     rsync = subprocess.run([sys.executable, '-B', str(pkg / 'manage.py'), '--sync', str(custom)],
                            cwd=pkg, capture_output=True, text=True)
     expect(rsync.returncode == 0, 'custom AGENTS.md --sync failed: ' + rsync.stdout + rsync.stderr)
     ok, cout = check(custom)
-    expect(ok and '# Custom Agents' in (custom / 'AGENTS.md').read_text(),
+    expect(ok and b'# Custom Agents' in upgraded_agents and custom_agents.read_bytes() == upgraded_agents,
            'custom AGENTS.md check or content failed after upgrade + sync: ' + cout)
 
     # Deletion-only local rules (inline word deletion and whole-line deletion) must be caught by --check-upgrade.
@@ -1359,8 +1579,16 @@ def case_neutrality_and_sync_constants():
         expect(m is None, f'{path}: neutrality leak ({m.group(0)})' if m else '')
     manage_src = (root / 'manage.py').read_text()
     verify_src = (root / 'scripts' / 'verify.py').read_text()
-    marker_line = next(l for l in manage_src.splitlines() if l.startswith('SKILL_MARKER = '))
-    expect(marker_line in verify_src, 'scripts/verify.py SKILL_MARKER drifted from manage.py')
+    for name in ('SKILL_MARKER', 'AGENTS_TABLE_OPEN', 'FENCE_OPEN'):
+        marker_line = next(l for l in manage_src.splitlines() if l.startswith(f'{name} = '))
+        expect(marker_line in verify_src.splitlines(), f'scripts/verify.py {name} drifted from manage.py')
+    shared = ('unfenced_lines', 'agents_table_spans')
+    definitions = [{node.name: ast.dump(node, include_attributes=False) for node in ast.parse(source).body
+                    if isinstance(node, ast.FunctionDef) and node.name in shared}
+                   for source in (manage_src, verify_src)]
+    for name in shared:
+        expect(name in definitions[0] and definitions[0][name] == definitions[1].get(name),
+               f'scripts/verify.py {name} drifted from manage.py')
 
 
 def table():
@@ -1382,6 +1610,33 @@ def table():
                                        for f, mods in manifest['features'].items()))
 
 
+def case_maintainer_role_rendering():
+    render = runpy.run_path(str(root / 'manage.py'))['render_agent']
+    for kind, edits, runs in (('implementer', True, True), ('tester', True, True),
+                              ('inspector', False, True), ('reviewer', False, False)):
+        role = dict(name='sample', title='Sample', description='A sample maintainer profile.', kind=kind)
+        def profile(tool):
+            return render(tool, 'maintainer/roles/sample.md', role, 'Inspect only synthetic data.')
+
+        claude_tools = ['Read', 'Grep', 'Glob', 'Skill'] + (['Edit', 'Write'] if edits else []) + (['Bash'] if runs else [])
+        expect(f'tools: {", ".join(claude_tools)}' in profile('claude').splitlines(), f'{kind}: Claude tool scope drift')
+
+        copilot_tools = ['read', 'search'] + (['edit'] if edits else []) + (['execute'] if runs else [])
+        copilot = profile('copilot').splitlines()
+        expect({f'tools: {json.dumps(copilot_tools)}', 'strict-tools-list: true', 'include-custom-instructions: true'}
+               <= set(copilot), f'{kind}: Copilot tool scope or instruction loading drift')
+
+        agy_tools = ['read_file'] + (['write_file', 'edit_file'] if edits else []) + (['run_command'] if runs else [])
+        agy = profile('antigravity').split('---\n')[1].splitlines()
+        expect([line.removeprefix('  - ') for line in agy if line.startswith('  - ')] == agy_tools and
+               {'model: inherit', 'subagent: true', f'mainAgent: {str(not edits).lower()}',
+                f'commandExecutionPolicy: {"sandbox" if runs else "off"}'} <= set(agy),
+               f'{kind}: Antigravity role visibility, tools, or command policy drift')
+
+        codex = tomllib.loads(profile('codex'))
+        expect(codex.get('features') == (None if runs else {'shell_tool': False}), f'{kind}: Codex shell scope drift')
+
+
 def main():
     if '--table' in sys.argv:
         table()
@@ -1394,6 +1649,7 @@ def main():
             case_policy,
             case_selective_skills_and_sync,
             case_generated_tables_and_enterprise,
+            case_generated_table_boundaries,
             case_guardrails,
             case_exclusions_deps_rename_docs_timeouts,
             case_recorded_exclusions_and_walk_skips,
@@ -1407,13 +1663,15 @@ def main():
         ):
             if case(tmp) is False:
                 skipped.append(case.__name__)
+    case_maintainer_role_rendering()
     case_neutrality_and_sync_constants()
     if problems:
         print('\n'.join(problems))
         sys.exit(1)
     suffix = f" ({len(skipped)} skipped: {', '.join(skipped)})" if skipped else ''
     print('Install tests OK: tiers, design policy, selective skills & sync, generated tables & enterprise rows, guardrails, '
-          'exclusions/deps/timeouts/docs mode, walk skips, tools & defaults, agent-team interop, v4/v3/v2 upgrades, and neutrality.'
+          'exclusions/deps/timeouts/docs mode, walk skips, tools & defaults, maintainer roles, agent-team interop, '
+          'v4/v3/v2 upgrades, and neutrality.'
           + suffix)
 
 

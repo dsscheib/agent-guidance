@@ -4,7 +4,7 @@ description: Independent deep audit of the guidance package before a release or 
 title: Guidance Auditor
 kind: inspector
 claude-model: opus
-codex-model: gpt-6-astra
+codex-model: gpt-6.2-astra
 codex-effort: high
 ---
 # Guidance Auditor

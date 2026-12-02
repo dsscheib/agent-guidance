@@ -4,7 +4,9 @@ User-facing release history for the Reusable Project Guidance template package. 
 
 ## Unreleased
 
-- **Delegate by default and leave code better:** supervisors now hand bounded code and test tasks to installed specialists on cheaper models (starting at each specialist's configured model), and all agents fix clear bugs, maintainability problems and messy formatting in code they touch while still avoiding invented features and benefit-free refactors. Template `AGENTS.md` ceiling raised to 7,000 bytes.
+- **Specialist team compatibility:** supervisors follow installed delegation guidance and work directly on narrow tasks when a separate agent would not help. The installer preserves team-managed instructions, and sync starts tracking package tables after a manual merge. Reinstalls keep tracking those tables so the verifier catches deletions.
+- **Safer table refresh:** install, sync, and verification recognize only the package's real routing and procedure tables. Fenced examples and unrelated project blocks are left untouched and do not count as installed tables.
+- **Leave touched code better:** fix clear bugs, maintainability problems, and messy formatting without inventing features or refactoring without a benefit. The template `AGENTS.md` ceiling is now 7,000 bytes.
 
 ## 4.0 (2026-11-22)
 

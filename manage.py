@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Template management, installation, syncing, and upgrade planning for the agent-guidance package."""
 from datetime import date
+from io import StringIO
 from pathlib import Path
 import argparse, difflib, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 
@@ -34,7 +35,7 @@ ROLE_SCOPE = {
 }
 ROLE_FIELDS = ('name', 'description', 'title', 'kind')
 
-GENERATED = re.compile(r'(<!-- generated: (\w+)\b[^\n]*-->\n)(.*?)(<!-- end generated: \2 -->)', re.S)
+AGENTS_TABLE_OPEN = re.compile(r'<!-- generated: (routing|procedures)(?:; rows in PACKAGE_MANIFEST\.json)? -->[ \t]*')
 MODULE_BLOCK = re.compile(r'(?:^|\n)<!-- module: (\w+)\b[^\n]*-->\n(.*?)\n<!-- end module: \1 -->(?=\n|$)', re.S)
 TIER_AUDIENCE = {
     'prototype': 'small tools and experiments',
@@ -84,21 +85,42 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def strip_fences(text):
-    out, fence_char, fence_len = [], None, 0
-    for line in text.splitlines():
+def unfenced_lines(lines):
+    fence_char, fence_len = None, 0
+    for line in lines:
         if fence_char is None:
             m = FENCE_OPEN.match(line)
             if m and (m.group(1)[0] == '~' or '`' not in m.group(2)):
                 fence_char, fence_len = m.group(1)[0], len(m.group(1))
-                out.append('')
-                continue
-            out.append(line)
+                yield ''
+            else:
+                yield line
         else:
             if re.match(rf'^ {{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$', line):
                 fence_char, fence_len = None, 0
-            out.append('')
-    return '\n'.join(out)
+            yield ''
+
+
+def strip_fences(text):
+    return '\n'.join(unfenced_lines(text.splitlines()))
+
+
+def agents_table_spans(text):
+    """Yield real table names, body offsets, and opening marker line endings."""
+    # Keep in sync with the standalone project verifier.
+    offset = 1 if text.startswith('\ufeff') else 0  # Ignore the BOM for parsing, not for source offsets.
+    raw_lines = list(StringIO(text[offset:], newline=''))  # Markdown uses LF, CRLF, or CR.
+    pending = None
+    for raw, line in zip(raw_lines, unfenced_lines(raw.rstrip('\r\n') for raw in raw_lines)):
+        start, offset = offset, offset + len(raw)
+        if not line.startswith(('<!-- generated:', '<!-- end generated:')):
+            continue
+        if pending and line.rstrip(' \t') == f'<!-- end generated: {pending[0]} -->':
+            name, body, ending = pending
+            yield name, body, start, ending
+        # Another marker interrupts an incomplete pair. Never rewrite across it.
+        opening = AGENTS_TABLE_OPEN.fullmatch(line)
+        pending = (opening[1], offset, raw[len(raw.rstrip('\r\n')):]) if opening else None
 
 
 def prose(text):
@@ -206,7 +228,7 @@ def render_agent(tool, source, fields, responsibilities):
         return '\n'.join(lines) + '\n'
     head = [f'name: {yaml_quote(name)}', f'description: {yaml_quote(description)}']
     if tool == 'claude':
-        tools = ['Read', 'Grep', 'Glob'] + (['Edit', 'Write'] if edits else []) + (['Bash'] if runs else [])
+        tools = ['Read', 'Grep', 'Glob', 'Skill'] + (['Edit', 'Write'] if edits else []) + (['Bash'] if runs else [])
         head += ([f"model: {fields['claude-model']}"] if fields.get('claude-model') else []) + [f"tools: {', '.join(tools)}"]
     elif tool == 'copilot':
         tools = ['read', 'search'] + (['edit'] if edits else []) + (['execute'] if runs else [])
@@ -372,10 +394,19 @@ def render_block(manifest, name, modules):
     return text
 
 
-def generate_agents(path, manifest, modules):
-    if not path.is_file():
+def read_agents(path):
+    return path.read_bytes().decode('utf-8', 'surrogateescape') if path.is_file() else None
+
+
+def generate_agents(text, manifest, modules):
+    if text is None:
         return None
-    return GENERATED.sub(lambda m: m.group(1) + render_block(manifest, m.group(2), modules) + m.group(4), path.read_text())
+    parts, offset = [], 0
+    for name, start, end, ending in agents_table_spans(text):
+        parts.extend((text[offset:start], render_block(manifest, name, modules).replace('\n', ending)))
+        offset = end
+    parts.append(text[offset:])
+    return ''.join(parts)
 
 
 def strip_module_blocks(text, modules):
@@ -453,7 +484,7 @@ def effective(path, text, manifest, modules):
                 text = without_guardrail(path, text, rule)
         return text
     if path == 'AGENTS.md':
-        return GENERATED.sub(lambda m: m.group(1) + render_block(manifest, m.group(2), modules) + m.group(4), text)
+        return generate_agents(text, manifest, modules)
     if path == 'PROJECT_PROFILE.md':
         if str(manifest.get('version', '')).startswith('4.'):
             text = strip_module_blocks(text, modules)
@@ -463,6 +494,11 @@ def effective(path, text, manifest, modules):
 
 def expected_agents_blocks(manifest, modules):
     return {name: render_block(manifest, name, set(modules)) for name in ('routing', 'procedures')}
+
+
+def tracked_agents_blocks(manifest, modules, text, previous=()):
+    present = {name for name, *_ in agents_table_spans(text)}
+    return {k: v for k, v in expected_agents_blocks(manifest, modules).items() if k in previous or k in present}
 
 
 def expected_guardrail_checks(manifest, modules, tools):
@@ -501,13 +537,17 @@ def sync_adapters(manifest, errors, target_dir=None, template=True):
     orphans = existing_adapters(manifest, tools, template, base) - expected.keys()
     check_target_containment(base, ['AGENTS.md', GUIDANCE_FILE, *expected.keys(), *orphans])
 
-    agents = generate_agents(base / 'AGENTS.md', manifest, modules)
-    if agents is not None and agents != (base / 'AGENTS.md').read_text():
-        (base / 'AGENTS.md').write_text(agents)
+    agents_path = base / 'AGENTS.md'
+    original_agents = read_agents(agents_path)
+    agents = generate_agents(original_agents, manifest, modules)
+    if agents != original_agents:
+        agents_path.write_bytes(agents.encode('utf-8', 'surrogateescape'))
         print('Regenerated the AGENTS.md routing and procedure tables')
     if not template and (base / GUIDANCE_FILE).is_file() and isinstance(record.get('agents_blocks'), dict):
         tracked = record['agents_blocks']
-        blocks = {k: v for k, v in expected_agents_blocks(manifest, modules).items() if k in tracked}
+        # An initially custom AGENTS.md can gain package markers through a manual merge.
+        # Adopt those blocks on sync, but never forget a tracked block if it disappears.
+        blocks = tracked_agents_blocks(manifest, modules, agents or '', tracked)
         if tracked != blocks:
             record['agents_blocks'] = blocks
             (base / GUIDANCE_FILE).write_text(json.dumps(record, indent=2) + '\n')
@@ -625,12 +665,11 @@ def build_guidance_record(manifest, tier, features, modules, tools, source, want
         eff = effective(e['path'], packaged_text(manifest, e['path']), manifest, set(modules))
         sha = hashlib.sha256(eff.encode()).hexdigest() if eff is not None else e.get('sha256')
         file_entries.append({'path': e['path'], 'kind': e.get('kind', ''), 'sha256': sha})
-    blocks = expected_agents_blocks(manifest, modules)
-    if tracked_blocks is not None:
-        blocks = {k: v for k, v in blocks.items() if k in tracked_blocks}
-    elif agents_path is not None and Path(agents_path).is_file():
-        present = {m.group(2) for m in GENERATED.finditer(Path(agents_path).read_text(errors='replace'))}
-        blocks = {k: v for k, v in blocks.items() if k in present}
+    text = read_agents(Path(agents_path)) if agents_path is not None else None
+    if text is not None or tracked_blocks is not None:
+        blocks = tracked_agents_blocks(manifest, modules, text or '', tracked_blocks or ())
+    else:
+        blocks = expected_agents_blocks(manifest, modules)
     return {
         'version': manifest['version'],
         'installed_from': source,
@@ -693,6 +732,8 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
     chosen_tier = tier or previous.get('tier')
     copied, refreshed, skipped = [], [], []
     agents_target = target / 'AGENTS.md'
+    agents_text = None if force else read_agents(agents_target)
+    custom_agents = agents_text is not None and not any(agents_table_spans(agents_text))
     profile_target = target / 'PROJECT_PROFILE.md'
     profile_rows = []
 
@@ -720,10 +761,10 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
                         dest.write_text(new_text)
                     changed = True
         elif path == 'AGENTS.md':
-            agents = generate_agents(dest, manifest, set(modules))
-            if agents is not None and agents != dest.read_text():
+            agents = generate_agents(agents_text, manifest, set(modules))
+            if agents != agents_text:
                 if not dry_run:
-                    dest.write_text(agents)
+                    dest.write_bytes(agents.encode('utf-8', 'surrogateescape'))
                 changed = True
         elif path == 'PROJECT_PROFILE.md':
             rel_added = add_release_profile_section(dest, set(modules), write=not dry_run)
@@ -746,15 +787,17 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
                     or modules != sorted(prev_modules) or chosen != sorted(previous.get('tools', [])))
     if meta_changed:
         source = prev_doc.get('installed_from') if (record_exists and not force) else source_identity()
+        tracked = prev_doc.get('agents_blocks')
         record = build_guidance_record(
             manifest, chosen_tier, all_features, modules, chosen, source or source_identity(),
-            wanted_entries, agents_path=None if (dry_run and not agents_target.exists()) else agents_target)
+            wanted_entries, agents_path=None if (dry_run and not agents_target.exists()) else agents_target,
+            tracked_blocks=tracked if not force and isinstance(tracked, dict) else None)
         if not dry_run:
             record_dest.write_text(json.dumps(record, indent=2) + '\n')
         (copied if (not record_exists or force) else refreshed).append(GUIDANCE_FILE)
     else:
         tracked = prev_doc.get('agents_blocks')
-        blocks = ({k: v for k, v in expected_agents_blocks(manifest, modules).items() if k in tracked}
+        blocks = (tracked_agents_blocks(manifest, modules, read_agents(agents_target) or '', tracked)
                   if isinstance(tracked, dict) else None)
         if blocks is not None and blocks != tracked:
             if not dry_run:
@@ -772,6 +815,8 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
             print(f'Would refresh {len(refreshed)} existing files in place:\n  ' + '\n  '.join(refreshed))
         if skipped:
             print(f'Would skip {len(skipped)} unchanged existing files.')
+        if custom_agents:
+            print('Would preserve project-managed AGENTS.md without installing the package rules or tables.')
         print('Nothing was written (--dry-run).')
         return
 
@@ -783,7 +828,11 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
     if refreshed:
         print(f'Refreshed {len(refreshed)} existing files in place:\n  ' + '\n  '.join(refreshed))
     if skipped:
-        print('Skipped existing files (merge by hand or rerun with --force):\n  ' + '\n  '.join(skipped))
+        print('Skipped existing files:\n  ' + '\n  '.join(skipped))
+    if custom_agents:
+        print('Preserved project-managed AGENTS.md without installing the package rules or tables. '
+              'To adopt them, merge the rules and generated blocks by hand, then run manage.py --sync DIR. '
+              'A passing project verifier does not confirm this merge.')
     print('Next: fill PROJECT_PROFILE.md above "## Command inventory", then run: python3 scripts/verify.py --require code')
 
 
@@ -941,7 +990,7 @@ def plan_upgrade(manifest, target, patch=None):
     if isinstance(record.get('agents_blocks'), dict):
         tracked = set(record['agents_blocks'].keys())
         if agents_patch_text is not None:
-            tracked |= {m.group(2) for m in GENERATED.finditer(agents_patch_text)}
+            tracked |= {name for name, *_ in agents_table_spans(agents_patch_text)}
     proposed = build_guidance_record(manifest, installed.get('tier'), features, sorted(modules), sorted(tools),
                                      source, wanted_entries, tracked_blocks=tracked)
     proposed_text = json.dumps(proposed, indent=2) + '\n'
@@ -1263,8 +1312,8 @@ def run_template_checks(manifest, errors, require=None):
     check_shims(files, errors, exempt, True)
     check_adapters(manifest, errors, None, True)
     all_modules = set(manifest.get('modules', {}))
-    agents = generate_agents(root / 'AGENTS.md', manifest, all_modules)
-    if agents is not None and agents != (root / 'AGENTS.md').read_text():
+    original_agents = read_agents(root / 'AGENTS.md')
+    if generate_agents(original_agents, manifest, all_modules) != original_agents:
         errors.append('AGENTS.md routing or procedure table does not match the manifest; run manage.py --sync')
     check_budget(errors, template=True)
     for path in GUARDRAIL_FILES:
