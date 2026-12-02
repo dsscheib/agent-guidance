@@ -4,8 +4,10 @@ User-facing release history for the Reusable Project Guidance template package. 
 
 ## Unreleased
 
+## 4.0.1 (2026-12-02)
+
 - **Specialist team compatibility:** supervisors follow installed delegation guidance and work directly on narrow tasks when a separate agent would not help. The installer preserves team-managed instructions, and sync starts tracking package tables after a manual merge. Reinstalls keep tracking those tables so the verifier catches deletions.
-- **Safer table refresh:** install, sync, and verification recognize only the package's real routing and procedure tables. Fenced examples and unrelated project blocks are left untouched and do not count as installed tables.
+- **Safer table refresh:** install, sync, and verification distinguish real routing and procedure tables from fenced examples. This fixes a case where a code fence in a list item could cause the installer to overwrite a later fenced example, including when a link reference definition precedes the list.
 - **Leave touched code better:** fix clear bugs, maintainability problems, and messy formatting without inventing features or refactoring without a benefit. The template `AGENTS.md` ceiling is now 7,000 bytes.
 
 ## 4.0 (2026-11-22)

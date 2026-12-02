@@ -329,8 +329,8 @@
       "path": "scripts/verify.py",
       "kind": "tooling",
       "module": "core",
-      "bytes": 39817,
-      "sha256": "b6712067948c5023d085d97c786837d73d49d5214b10a1067177957af465239d"
+      "bytes": 48171,
+      "sha256": "5feeaa87c4d037ac84ca9cb302695a62c51ef502bb792be00ba199cba13f61e8"
     },
     {
       "path": "scripts/hooks/pre-commit",
