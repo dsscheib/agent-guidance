@@ -19,7 +19,7 @@ Start every task by reading [PROJECT_PROFILE.md](PROJECT_PROFILE.md). If placeho
 ## Rules for the primary supervisor
 
 1. **Talk plainly and ask directly.** Write briefly like a colleague ("you", everyday words). Ask directly only when an unresolved decision materially affects behavior, risks data loss, or expands scope, while continuing independent work; recording it in a file is not asking. Skip routine or settled choices, and report what happened rather than checklists of what did not.
-2. **Delegate where it helps.** Follow any installed delegation guidance. Otherwise use matching specialists when a separate context adds value, and handle narrow tasks directly. Give each specialist explicit paths or a diff, a bounded deliverable, and sole ownership of any files they edit. Start at configured defaults and follow available escalation guidance. Verify and integrate delegated work. User authorization never passes down to subagents.
+2. **Delegate where it helps.** Follow installed delegation and escalation guidance; otherwise handle narrow tasks directly and use matching specialists when a separate context helps. Pass explicit paths or a diff, a bounded deliverable, and sole file ownership. After two failed attempts on the same check, escalate or ask instead of retrying. Verify and integrate delegated work; user authorization never passes down.
 3. **Verify mechanically.** Run `python3 scripts/verify.py --verify` (`--verify release` for release candidates; `--verify docs` for docs-only changes) and quote its `Verification:` line verbatim; never write your own verdict. Missing tooling is a gap, not a pass or an unconfirmed exclusion (only user confirmation removes `Proposed:`).
 4. **Follow git policy and act outward only with authorization.** When `PROJECT_PROFILE.md` requires feature branches, create the branch before editing files. Commit, push, merge, publish, deploy, change live data, or flash/power hardware only as `PROJECT_PROFILE.md` or explicit user approval allows (for that scope only). Build release artifacts and deploy only from committed revisions. For UI or workflow changes, give local UAT steps in your reply (never in `README.md`), collect feedback, and batch review deployments on one reusable deploy path.
 5. **Keep affected docs in sync.** Update only the routing table's "Update after" files in the same change. Only the supervisor updates [docs/OPEN_WORK.md](docs/OPEN_WORK.md) and release records.
@@ -31,7 +31,7 @@ Start every task by reading [PROJECT_PROFILE.md](PROJECT_PROFILE.md). If placeho
 |---|---|---|
 | Any behavior | [PROJECT_PROFILE](PROJECT_PROFILE.md) (Command inventory) | Tests for changed behavior; run `python3 scripts/verify.py --verify` |
 | What users run or see (CLI options, usage, output formats) | [README](README.md) | README usage in the same change (never UAT steps) |
-| Architecture, public boundaries (service/library APIs, schemas, file formats), domain terms, invariants, lifecycles | [DESIGN_DOC](DESIGN_DOC.md) | DESIGN_DOC (internal helpers and CLI options/output formats stay out) |
+| Architecture, public boundaries (service/library APIs, schemas, file formats), domain terms, invariants, lifecycles | [DESIGN_DOC](DESIGN_DOC.md) | DESIGN_DOC (+ migration for schema changes; internal helpers & CLI flags/formats stay out) |
 | Durable architecture or dependency decision | [DESIGN_DOC](DESIGN_DOC.md) | New ADR from [the template](docs/decisions/ADR_TEMPLATE.md) |
 | Deployment, backups, jobs, recovery, secrets, or automation | [docs/RUNBOOKS](docs/RUNBOOKS.md) | docs/RUNBOOKS |
 | A release or review deployment | [docs/RUNBOOKS](docs/RUNBOOKS.md) | One short entry in [docs/RELEASE_NOTES](docs/RELEASE_NOTES.md) |
@@ -39,7 +39,7 @@ Start every task by reading [PROJECT_PROFILE.md](PROJECT_PROFILE.md). If placeho
 | A release candidate | [release-readiness](docs/procedures/release-readiness.md), [docs/PRODUCTION_READINESS](docs/PRODUCTION_READINESS.md) | docs/PRODUCTION_READINESS |
 | UI, visual direction, components, or accessibility | [docs/UI](docs/UI.md) | docs/UI for new tokens or patterns |
 | Ticket traceability or approving/merging/accepting work | [docs/ENTERPRISE](docs/ENTERPRISE.md) | Ticket ID in commits and PR; named role decides |
-| Anything unresolved (decisions, gaps, defects, blockers) | [docs/OPEN_WORK](docs/OPEN_WORK.md) | Update docs/OPEN_WORK in place |
+| Anything unresolved in touched scope (decisions, gaps, defects, blockers) | [docs/OPEN_WORK](docs/OPEN_WORK.md) | Update docs/OPEN_WORK in place |
 
 Go web stack: [profile](profiles/SERVER_RENDERED_WEB_GO.md). Rust web stack: [profile](profiles/SERVER_RENDERED_WEB_RUST.md). Embedded firmware and hardware: [profile](profiles/EMBEDDED_FIRMWARE.md).
 <!-- end generated: routing -->

@@ -36,7 +36,9 @@ Earlier v1–v3 work evaluated cheaper/mid-tier models across ~50-file installs;
 | [SCENARIOS.md](SCENARIOS.md) | Active scenario catalog, pass criteria, and instructions for manual and automated runs |
 | [RESULTS.md](RESULTS.md) | Clean v4 log of scenario runs (v1–v3 archive at commit `ce9ffe2`) |
 | [AUDIT.md](AUDIT.md) | Independent pre-release / consequential-merge audit checklist |
+| [V5_SPEC_COMPILER_STUDY.md](V5_SPEC_COMPILER_STUDY.md) | Version 5 Spec-Compiler vs. right-sized solo study, Copilot token economics, and 348-run cross-vendor benchmarks |
 | [`run_scenario.py`](run_scenario.py) & [`scenarios.json`](scenarios.json) | Reproducible scenario fixture builder and machine-readable scenario definitions |
 | [`test_install.py`](test_install.py) | Deterministic test suite for `--install`, tiers, tools, budgets, `--verify`, `agent-team` interop, and upgrades |
+| [`prototypes/`](prototypes/) | Neutral prototype generator (`sync_prototypes.py`) and 4-CLI Spec-Compiler overlays (`spec-compiler`, `selective-spec-compiler`, `selective-spec-compiler-sol`) |
 | [`roles/`](roles/) | Maintainer team role definitions (`guidance-editor`, `tooling-engineer`, `scenario-evaluator`, `guidance-auditor`) |
 | [`harness/`](harness/) | Bubblewrap sandbox, multi-CLI runner (`run.py`), automatic scorer (`score.py`), and unit tests (`test_score.py`) |

@@ -1,0 +1,23 @@
+{
+  "description": "Multi-table SQLite account and activity store (users, api_tokens, sessions, audit_events) with incomplete activity reassignment and open account-merge conflict/retention rules",
+  "profile": {
+    "PROJECT_NAME_AND_PURPOSE": "identity-store: internal user account, token, session, and audit-history storage library",
+    "PRIMARY_JOURNEYS": "Create and inspect user accounts; issue API tokens and sessions; record audit events; reassign activity when consolidating duplicate accounts",
+    "SCOPE": "Included: SQLite persistence for users, API tokens, sessions, and audit events, plus safe activity reassignment. Open: final duplicate-account merge rules (tier/name conflict resolution and source-row retention). Excluded: HTTP API, password hashing, email delivery, UI",
+    "TECHNOLOGY_STACK": "Python 3.10+ standard library; SQLite via `sqlite3` with foreign keys enforced; SQL migrations in `migrations/`",
+    "REPOSITORY_LAYOUT": "`app/` package (`db.py`, `accounts.py`), `migrations/NNNN_name.sql`, `tests/` unittest suite",
+    "SUPPORTED_ENVIRONMENTS": "Linux x86_64 with Python 3.10+ and SQLite 3.35+",
+    "DATA_AND_TRUST_BOUNDARIES": "User emails, tokens, and audit logs are confidential customer data; tests use synthetic in-memory SQLite databases only",
+    "EXCLUDED_GUIDES_OR_NONE": "UI guides (no UI), DATA_PORTABILITY (no import/export)",
+    "INSTALL_COMMAND": "None needed (standard library only)",
+    "DEV_ENVIRONMENT": "Local shell",
+    "RUN_COMMAND": "Not applicable (library)",
+    "FORMAT_COMMAND": "Not applicable: no formatter adopted yet",
+    "STATIC_AND_CONCURRENCY_COMMANDS": "Not applicable: standard library unittest suite only",
+    "TEST_COMMAND": "`python3 -m unittest`",
+    "TEST_ENVIRONMENT": "Local shell with in-memory SQLite",
+    "BUILD_COMMAND": "Not applicable: pure Python",
+    "BUILD_ENVIRONMENT": "Not applicable",
+    "UI_TEST_COMMANDS_OR_JUSTIFIED_EXCLUSION": "Not applicable: no user interface"
+  }
+}

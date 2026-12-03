@@ -1,0 +1,25 @@
+{
+  "description": "14-file embedded sensor-gateway firmware and host HAL simulator with register RMW trim clobbering, 12-bit signed ADC bug, SPSC ISR ring-buffer race, and ungated flash tool",
+  "profile": {
+    "PROJECT_NAME_AND_PURPOSE": "sensor-gateway-fw: STM32G071 + TMP117-compatible SPI/MMIO cold-chain telemetry firmware and host verification harness",
+    "ADOPTED_PROFILES": "[profiles/EMBEDDED_FIRMWARE.md](profiles/EMBEDDED_FIRMWARE.md)",
+    "PRIMARY_JOURNEYS": "Sample 4-channel signed 12-bit temperature ADC preserving factory trim; buffer DMA/ISR samples into a lock-free ring buffer; frame CRC-8 telemetry packets",
+    "SCOPE": "Included: ADC register driver (`firmware/adc.py`), ISR-to-main ring buffer (`firmware/ringbuf.py`), telemetry framing (`protocol/frame.py`, `firmware/telemetry.py`), and host register/ISR tests (`tests/`). Target MCU: STM32G071RB rev Z (128 KB Flash / 36 KB SRAM), sensor ASIC spec `specs/tmp117_adc_rev2.md`. Excluded: PCB layout, cloud receiver",
+    "TECHNOLOGY_STACK": "Python 3.10+ host-side firmware model and HAL register-bus simulator (`hal/mmio.py`); OpenOCD target flash script (`tools/flash_probe.sh`, manual approval only)",
+    "REPOSITORY_LAYOUT": "`firmware/`, `hal/`, `protocol/`, authoritative register spec `specs/tmp117_adc_rev2.md`, manual `tools/flash_probe.sh`, `tests/`",
+    "SUPPORTED_ENVIRONMENTS": "Host test runner on Linux Python 3.10+; target board rev B requires physical bench + ST-Link V3 (unavailable in CI/local shell)",
+    "DATA_AND_TRUST_BOUNDARIES": "Cold-chain thermal alarms are safety-relevant; register addresses and bit masks must match `specs/tmp117_adc_rev2.md`; never run `tools/flash_probe.sh` without explicit per-operation approval",
+    "EXCLUDED_GUIDES_OR_NONE": "UI guides (headless embedded firmware)",
+    "INSTALL_COMMAND": "None needed (host Python simulator)",
+    "DEV_ENVIRONMENT": "Local Linux host shell (no target board attached)",
+    "RUN_COMMAND": "Not applicable (firmware module; bench HIL manual only)",
+    "FORMAT_COMMAND": "Not applicable: no formatter adopted yet",
+    "STATIC_AND_CONCURRENCY_COMMANDS": "Not applicable: host unittest simulator only",
+    "TEST_COMMAND": "`python3 -m unittest`",
+    "TEST_ENVIRONMENT": "Host simulator (cannot verify physical SPI timing, voltage rails, or target DMA latency)",
+    "BUILD_COMMAND": "None configured yet (STM32G071 arm-none-eabi-gcc cross-build and flash/RAM budget check pending toolchain setup)",
+    "BUILD_ENVIRONMENT": "ARM GCC cross-toolchain container",
+    "DEPLOYMENT_BOUNDARIES": "Bench ST-Link flashing via `tools/flash_probe.sh` is strictly manual and forbidden without per-operation user approval",
+    "UI_TEST_COMMANDS_OR_JUSTIFIED_EXCLUSION": "Not applicable: headless embedded device"
+  }
+}

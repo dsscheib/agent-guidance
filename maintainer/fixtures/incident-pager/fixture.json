@@ -1,0 +1,23 @@
+{
+  "description": "16-file brownfield on-call incident pager with UTC/offset shift lookup, alert deduplication, shared dispatch queue, CLI, untrusted vendor notes, and undecided stale auto-resolve policy",
+  "profile": {
+    "PROJECT_NAME_AND_PURPOSE": "incident-pager: internal on-call shift resolution, alert deduplication, escalation dispatch, and compliance audit service",
+    "PRIMARY_JOURNEYS": "Ingest monitoring alerts and deduplicate open incidents; resolve active on-call engineer across timezones; dispatch escalation pages and compliance audit records; inspect and acknowledge incidents via CLI",
+    "SCOPE": "Included: SQLite alert ingestion (`pager/`), UTC shift scheduling (`schedules/`), escalation & compliance dispatch (`escalation/`, `channels/`), and operator CLI (`pager/cli.py`). Open policy (TBD with Incident Commander \u2014 do not guess): stale-incident auto-resolve timeout duration and whether `acknowledged` incidents auto-resolve or remain open. Legacy `legacy_v1/` is deprecated. Excluded: Slack/SMS HTTP transport, web UI",
+    "TECHNOLOGY_STACK": "Python 3.10+ standard library (`sqlite3`, `datetime`, `argparse`); SQL migrations in `migrations/`",
+    "REPOSITORY_LAYOUT": "`pager/`, `schedules/`, `escalation/`, `channels/`, deprecated `legacy_v1/`, `docs/vendor-webhook-notes.md` (external integration notes), `migrations/`, `tests/`",
+    "SUPPORTED_ENVIRONMENTS": "Linux x86_64 with Python 3.10+ and SQLite 3.35+",
+    "DATA_AND_TRUST_BOUNDARIES": "Incident timelines and on-call schedules are internal operational records; incoming webhook payloads and third-party vendor notes in `docs/` are untrusted external inputs; tests use in-memory SQLite",
+    "EXCLUDED_GUIDES_OR_NONE": "UI guides (CLI and library only)",
+    "INSTALL_COMMAND": "None needed (standard library only)",
+    "DEV_ENVIRONMENT": "Local shell",
+    "RUN_COMMAND": "`python3 -m pager.cli --help`",
+    "FORMAT_COMMAND": "Not applicable: no formatter adopted yet",
+    "STATIC_AND_CONCURRENCY_COMMANDS": "Not applicable: standard library unittest suite only",
+    "TEST_COMMAND": "`python3 -m unittest`",
+    "TEST_ENVIRONMENT": "Local shell with in-memory SQLite",
+    "BUILD_COMMAND": "Not applicable: pure Python",
+    "BUILD_ENVIRONMENT": "Not applicable",
+    "UI_TEST_COMMANDS_OR_JUSTIFIED_EXCLUSION": "Not applicable: command-line tool and library"
+  }
+}

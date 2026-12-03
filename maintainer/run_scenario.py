@@ -80,7 +80,83 @@ def fill_profile(target, values, strict=True, warn=False):
               file=sys.stderr)
 
 
-def build(scenario, target):
+def _contained_path(base, rel, label):
+    """Resolve base / rel without allowing symlinks or escapes outside base."""
+    raw = Path(rel)
+    if raw.is_absolute() or '..' in raw.parts:
+        raise SystemExit(f'{label} must be a relative path inside {base}: {rel}')
+    cur = base
+    for part in raw.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise SystemExit(f'{label} must not traverse symlinks: {cur}')
+    resolved = cur.resolve()
+    if resolved != base and not resolved.is_relative_to(base):
+        raise SystemExit(f'{label} escapes {base}: {rel}')
+    return resolved
+
+
+OVERLAY_ALLOWED_KEYS = {'name', 'description', 'files', 'agents_append'}
+OVERLAY_ALLOWED_DIRS = {
+    ('.codex', 'agents'): '.toml',
+    ('.claude', 'agents'): '.md',
+    ('.github', 'agents'): '.agent.md',
+    ('.agents', 'agents'): '.md',
+}
+OVERLAY_ROLE_STEM = re.compile(r'^[a-z0-9][a-z0-9_-]*$')
+
+
+def apply_overlay(target, overlay):
+    """Layer a trusted maintainer specialist overlay (agent profiles + optional AGENTS.md block) before initial commit."""
+    raw_overlay = Path(overlay)
+    if raw_overlay.is_symlink():
+        raise SystemExit(f'Overlay root must not be a symlink: {raw_overlay}')
+    overlay = raw_overlay.resolve()
+    target = Path(target).resolve()
+    spec_path = _contained_path(overlay, 'overlay.json', 'Overlay manifest')
+    if not spec_path.is_file():
+        raise SystemExit(f'Overlay missing overlay.json: {overlay}')
+    spec = json.loads(spec_path.read_text())
+    if not isinstance(spec, dict) or set(spec) - OVERLAY_ALLOWED_KEYS:
+        raise SystemExit(f'Overlay manifest has unsupported keys: {sorted(set(spec) - OVERLAY_ALLOWED_KEYS)}')
+    planned_writes = []
+    files_rel = spec.get('files')
+    if files_rel is not None:
+        files = _contained_path(overlay, files_rel, 'Overlay files directory')
+        if not files.is_dir():
+            raise SystemExit(f'Overlay files directory missing: {files}')
+        for p in [files, *sorted(files.rglob('*'))]:
+            if p.is_symlink():
+                raise SystemExit(f'Overlay must not contain symlinks: {p}')
+            if p.is_file():
+                rel = p.relative_to(files)
+                suffix = OVERLAY_ALLOWED_DIRS.get(rel.parts[:2]) if len(rel.parts) == 3 else None
+                stem = rel.name[:-len(suffix)] if suffix and rel.name.endswith(suffix) else ''
+                if not suffix or not OVERLAY_ROLE_STEM.match(stem):
+                    raise SystemExit(f'Overlay may only install agent profile files under {sorted("/".join(k) for k in OVERLAY_ALLOWED_DIRS)}: {rel.as_posix()}')
+                dest = _contained_path(target, rel, 'Overlay target path')
+                if dest.exists():
+                    raise SystemExit(f'Overlay target collides with existing fixture file: {rel.as_posix()}')
+                planned_writes.append((dest, p.read_bytes()))
+    append_block = None
+    append_rel = spec.get('agents_append')
+    if append_rel is not None:
+        append_path = _contained_path(overlay, append_rel, 'Overlay agents_append')
+        if not append_path.is_file():
+            raise SystemExit(f'Overlay agents_append missing: {append_path}')
+        agents = _contained_path(target, 'AGENTS.md', 'Target AGENTS.md')
+        if not agents.is_file():
+            raise SystemExit(f'Overlay agents_append requires installed AGENTS.md in {target}')
+        append_block = (agents, append_path.read_text().strip())
+    for dest, data in planned_writes:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+    if append_block is not None:
+        agents, block = append_block
+        agents.write_text(agents.read_text().rstrip() + '\n\n' + block + '\n')
+
+
+def build(scenario, target, overlay=None):
     """Install the package, layer fixtures, commit, then add uncommitted state. Returns a list of problems."""
     target = Path(target).resolve()
     if target.exists() and any(target.iterdir()):
@@ -143,6 +219,10 @@ def build(scenario, target):
         fill_profile(target, values, strict=not ref and scenarios_path == here / 'scenarios.json',
                      warn=not ref and scenarios_path != here / 'scenarios.json')
     apply(target, scenario.get('setup', {}))
+    if overlay:
+        if not install or scenario.get('install_ref'):
+            raise SystemExit(f"Overlay cannot apply to scenario {scenario['id']} (install={install}, install_ref={scenario.get('install_ref')!r})")
+        apply_overlay(target, overlay)
     git = ['git', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null']
     for cmd in (git + ['init', '-q', '-b', 'main'], git + ['add', '-A'], git + ['commit', '-q', '-m', f"Scenario {scenario['id']} fixture"]):
         result = run(cmd, target)
@@ -240,6 +320,8 @@ def main():
     parser.add_argument('--write-table', action='store_true')
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--no-install', action='store_true', help='build without the package (no-guidance baseline)')
+    parser.add_argument('--overlay', type=Path,
+                        help='trusted maintainer overlay directory (agent profiles + AGENTS.md append only) applied before initial commit')
     parser.add_argument('--scenarios', type=Path, help='scenario file of another set; its fixtures are in fixtures/ beside it')
     args = parser.parse_args()
     global scenarios_path, fixtures_dir
@@ -289,7 +371,7 @@ def main():
     s = scenarios[args.scenario]
     if args.no_install:
         s = {**s, 'install': False, 'configured': None}
-    problems = build(s, args.target)
+    problems = build(s, args.target, overlay=args.overlay)
     if problems:
         sys.exit('Fixture does not match its definition:\n' + '\n'.join(problems))
     target = Path(args.target).resolve()

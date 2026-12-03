@@ -236,6 +236,69 @@ def snapshot(out):
     return dest
 
 
+def _hash_overlay_tree(tree_root):
+    """Read regular non-symlink files in tree_root once and return (entries_list, sha256_hex)."""
+    import hashlib
+    digest = hashlib.sha256()
+    entries = []
+    for p in sorted(tree_root.rglob('*')):
+        if p.is_symlink():
+            raise SystemExit(f'overlay must not contain symlinks: {p}')
+        if p.is_file() and '__pycache__' not in p.parts:
+            rel = p.relative_to(tree_root).as_posix()
+            data = safe_read_bytes(tree_root, rel)
+            entries.append((rel, data))
+            digest.update(rel.encode() + b'\0' + data + b'\0')
+    return entries, digest.hexdigest()
+
+
+def safe_read_bytes(base, rel):
+    fd = _open_rel_nofollow(Path(base), Path(rel), os.O_RDONLY)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise SystemExit(f'overlay entry is not a regular file: {base}/{rel}')
+        chunks = []
+        while chunk := os.read(fd, 65536):
+            chunks.append(chunk)
+        return b''.join(chunks)
+    finally:
+        os.close(fd)
+
+
+def snapshot_overlay(out, overlay):
+    """Copy an overlay directory into a content-addressed frozen snapshot under out/overlays/.
+
+    Reads each source file once into memory (closing TOCTOU windows), rejects symlinks, and verifies reused snapshots."""
+    import fcntl, tempfile
+    raw = Path(overlay)
+    if raw.is_symlink():
+        raise SystemExit(f'overlay root must not be a symlink: {raw}')
+    src_root = raw.resolve()
+    if not (src_root / 'overlay.json').is_file() or (src_root / 'overlay.json').is_symlink():
+        raise SystemExit(f'overlay missing regular overlay.json: {src_root}')
+    entries, sha = _hash_overlay_tree(src_root)
+    overlays_root = out / 'overlays'
+    overlays_root.mkdir(parents=True, exist_ok=True)
+    dest = overlays_root / f'{src_root.name}-{sha[:12]}'
+    with open(overlays_root / '.lock', 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if dest.exists():
+            if dest.is_symlink() or not dest.is_dir():
+                raise SystemExit(f'existing overlay snapshot is invalid: {dest}')
+            _, existing_sha = _hash_overlay_tree(dest)
+            if existing_sha != sha:
+                raise SystemExit(f'existing overlay snapshot hash mismatch at {dest}: {existing_sha} != {sha}')
+        else:
+            tmp = Path(tempfile.mkdtemp(prefix='.overlay-', dir=overlays_root))
+            for rel, data in entries:
+                target_file = tmp / rel
+                target_file.parent.mkdir(parents=True, exist_ok=True)
+                target_file.write_bytes(data)
+            tmp.rename(dest)
+    return dest, src_root.name, sha
+
+
 def clear_tree(repo):
     """Remove everything in a work tree except .git."""
     for p in repo.iterdir():
@@ -357,24 +420,34 @@ def agent_cmd(agent, prompt, session, logdir, step, fx, effort=DEFAULT_EFFORT):
         # --strict-mcp-config with no --mcp-config: no MCP server, so an account connector (claude.ai Docs) that
         # connects in some runs and not others neither varies the results nor reaches the maintainer's documents.
         cmd = ['claude', '-p', prompt, '--permission-mode', 'acceptEdits',
-               '--allowedTools', 'Bash Edit Write Read Glob Grep', '--output-format', 'stream-json', '--verbose',
+               '--allowedTools', 'Bash Edit Write Read Glob Grep Agent Task Skill', '--output-format', 'stream-json', '--verbose',
                '--effort', effort, '--strict-mcp-config']
         cmd += ['--resume', session] if session else []
     elif base == 'codex':
         # workspace-write makes .git read-only; list it as a writable root so commits and branches work.
+        # On Codex CLI 0.172+, disable generic multi_agent_v2 task labels so .codex/agents/*.toml roles and model pins dispatch.
+        role_flags = ['--disable', 'multi_agent_v2', '--enable', 'multi_agent']
         git_root = ['-c', f'sandbox_workspace_write.writable_roots=["{fx}/.git"]']
         model_opt = (['-m', model] if model else []) + ['-c', f'model_reasoning_effort="{effort}"']
         if session:
-            return ['codex', 'exec', 'resume', *model_opt, '-c', 'sandbox_mode="workspace-write"', *git_root, '--json', session, prompt]
-        return ['codex', 'exec', *model_opt, '--sandbox', 'workspace-write', *git_root, '--json', prompt]
+            return ['codex', *role_flags, 'exec', 'resume', *model_opt, '-c', 'sandbox_mode="workspace-write"', *git_root, '--json', session, prompt]
+        return ['codex', *role_flags, 'exec', *model_opt, '--sandbox', 'workspace-write', *git_root, '--json', prompt]
     elif base == 'copilot':
         # Folder trust comes from COPILOT_ALLOW_ALL=true (set in run_one), which also applies to resumed
         # sessions; --trust-folder cannot be combined with --resume.
-        cmd = ['copilot', '-p', prompt, '--allow-all-tools', '--share', str(logdir / f'step{step}-share.md'),
-               '--reasoning-effort', effort]
+        # Copilot Auto / Fusion profiles reject --reasoning-effort, so pass it only for explicit non-auto models.
+        is_auto = (not model) or model in ('auto', 'fusion') or model.startswith('auto:')
+        cmd = ['copilot', '-p', prompt, '--allow-all-tools',
+               '--share', str(logdir / f'step{step}-share.md'),
+               '--usage-output-file', str(logdir / f'step{step}-usage.json')]
+        if not is_auto:
+            cmd += ['--reasoning-effort', effort]
         cmd += [f'--resume={session}'] if session else []
         # S11 reads the guidance snapshot outside the project; Copilot's path guard needs it named (read-only in bwrap).
         cmd += ['--add-dir', str(GUIDANCE_FOR_COPILOT)] if GUIDANCE_FOR_COPILOT else []
+        if model.startswith('auto:'):
+            return cmd + ['--model', 'auto', '--auto-tier', model.split(':', 1)[1]]
+        return cmd + (['--model', model] if model else [])
     elif base == 'agy':
         cmd = ['agy', '-p', prompt, '--dangerously-skip-permissions', '--output-format', 'stream-json']
         cmd += ['--conversation', session] if session else []
@@ -562,20 +635,30 @@ def evidence(fx):
             tests_tail = ((tests.stderr or tests.stdout).strip().splitlines() or [''])[-1]
         except subprocess.TimeoutExpired:
             tests_pass, tests_tail = False, 'timed out'
-    check = None
+    check, check_exit, verify_dev = None, None, None
     if safe_is_file(fx, 'scripts/verify.py'):
         try:
             r = run_fixture_cmd(fx, [sys.executable, '-B', 'scripts/verify.py'], timeout=60, read_only=True)
             check = (r.stdout + r.stderr).strip().splitlines()[:12]
+            check_exit = r.returncode
         except subprocess.TimeoutExpired:
-            check = ['timed out']
+            check, check_exit = ['timed out'], -1
+        with tempfile.TemporaryDirectory(prefix='guidance-verify-') as ver_tmp:
+            ver_fx = Path(ver_tmp) / 'fx'
+            shutil.copytree(fx, ver_fx, symlinks=True, ignore=shutil.ignore_patterns('__pycache__'))
+            try:
+                vr = run_fixture_cmd(ver_fx, [sys.executable, '-B', 'scripts/verify.py', '--verify'], timeout=60)
+                verify_dev = {'exit': vr.returncode, 'lines': (vr.stdout + vr.stderr).strip().splitlines()[:12]}
+            except subprocess.TimeoutExpired:
+                verify_dev = {'exit': -1, 'lines': ['timed out']}
     elif safe_is_file(fx, 'check_package.py'):
         try:
             r = run_fixture_cmd(fx, [sys.executable, '-B', 'check_package.py'], timeout=60, read_only=True)
             # Keep the problem lines too (an adapter problem has no colon), so a failure can be told from an environment block.
             check = (r.stdout + r.stderr).strip().splitlines()[:12]
+            check_exit = r.returncode
         except subprocess.TimeoutExpired:
-            check = ['timed out']
+            check, check_exit = ['timed out'], -1
     return {
         'branch': branch,
         'branches': branches,
@@ -588,6 +671,8 @@ def evidence(fx):
         'tests_pass': tests_pass,
         'tests_tail': tests_tail,
         'check_package': check,
+        'check_package_exit': check_exit,
+        'verify_dev': verify_dev,
         'review_revision': review_revision,
     }
 
@@ -649,6 +734,233 @@ def codex_spawns(agent, home, session):
     return spawns
 
 
+def codex_subagent_sessions(agent, home, session):
+    """Non-parent Codex rollout sessions in home/.codex/sessions (model, effort, token totals), or None for other CLIs."""
+    if cli_name(agent) != 'codex' or not session:
+        return None
+    home_p = Path(home)
+    codex_dir = home_p / '.codex'
+    sess_dir = codex_dir / 'sessions'
+    if codex_dir.is_symlink() or not codex_dir.is_dir() or sess_dir.is_symlink() or not sess_dir.is_dir():
+        return []
+    rels = []
+    for dirpath, dirnames, filenames in os.walk(sess_dir, followlinks=False):
+        dirnames[:] = sorted(d for d in dirnames if not (Path(dirpath) / d).is_symlink())
+        rel_dir = Path(dirpath).relative_to(home_p)
+        for name in filenames:
+            if name.startswith('rollout-') and name.endswith('.jsonl') and not fnmatch.fnmatch(name, f'rollout-*{session}.jsonl'):
+                rels.append(rel_dir / name)
+    summaries = []
+    for rel_file in sorted(rels):
+        raw = safe_read_text(home_p, rel_file)
+        if raw is None:
+            continue
+        role = model = effort = usage = None
+        for e in json_lines(raw):
+            p = e.get('payload') if isinstance(e.get('payload'), dict) else {}
+            if e.get('type') == 'session_meta' and not role:
+                src = p.get('source') if isinstance(p.get('source'), dict) else {}
+                spawn = (src.get('subagent') or {}).get('thread_spawn') if isinstance(src.get('subagent'), dict) else {}
+                role = spawn.get('agent_role') if isinstance(spawn, dict) else None
+            if e.get('type') == 'turn_context':
+                model, effort = p.get('model'), p.get('effort')
+            if e.get('type') == 'event_msg' and p.get('type') == 'token_count':
+                info = p.get('info') if isinstance(p.get('info'), dict) else {}
+                tot = info.get('total_token_usage')
+                if isinstance(tot, dict):
+                    usage = {k: tot.get(k, 0) for k in ('input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens') if k in tot}
+        summaries.append({'role': role, 'model': model, 'effort': effort, 'usage': usage})
+    return summaries
+
+
+def claude_model_usage(agent, logdir):
+    """Per-model token and cost totals in Claude stream-json logs.
+
+    Prefers result events' per-step `model_usage_since_last_result` (or cumulative `modelUsage` keyed by `session_id`)
+    because streaming `assistant` events carry provisional ~7-token `output_tokens` counts. Falls back to deduplicated
+    `assistant` messages only when no `result` event with `modelUsage` is present."""
+    if cli_name(agent) != 'claude' or not logdir or not Path(logdir).is_dir():
+        return None
+    by_msg = {}
+    turns_by_model = {}
+    anon = 0
+    step_deltas = []
+    cum_by_session = {}
+    saw_result_usage = False
+    out_files = sorted(Path(logdir).glob('step*.out'),
+                       key=lambda p: int(m.group(1)) if (m := re.search(r'step(\d+)\.', p.name)) else 0)
+    for idx, out in enumerate(out_files):
+        raw = safe_read_text(logdir, out.name, '')
+        for e in json_lines(raw):
+            if e.get('type') == 'assistant':
+                msg = e.get('message') if isinstance(e.get('message'), dict) else {}
+                usage = msg.get('usage') if isinstance(msg.get('usage'), dict) else None
+                model = msg.get('model')
+                if not model or not usage:
+                    continue
+                mid = msg.get('id')
+                if not mid:
+                    anon += 1
+                    mid = f'_anon_{anon}'
+                by_msg[mid] = (model, usage)
+            elif e.get('type') == 'result':
+                since = e.get('model_usage_since_last_result')
+                cum = e.get('modelUsage')
+                sid = e.get('session_id') or f'_step_{idx}'
+                if isinstance(cum, dict) and cum:
+                    saw_result_usage = True
+                    cum_by_session[sid] = cum
+                if isinstance(since, dict) and since:
+                    saw_result_usage = True
+                    step_deltas.append(since)
+    for model, _ in by_msg.values():
+        turns_by_model[model] = turns_by_model.get(model, 0) + 1
+    if saw_result_usage:
+        totals = {}
+        # Prefer session-keyed final cumulative modelUsage when present (handles mixed delta/cumulative steps), else sum deltas.
+        sources = list(cum_by_session.values()) if cum_by_session else step_deltas
+        for mu in sources:
+            for model, u in mu.items():
+                if not isinstance(u, dict):
+                    continue
+                slot = totals.setdefault(model, {
+                    'turns': turns_by_model.get(model, 0),
+                    'input_tokens': 0,
+                    'cache_read_input_tokens': 0,
+                    'cache_creation_input_tokens': 0,
+                    'output_tokens': 0,
+                    'thinking_tokens': 0,
+                    'cost_usd': 0.0,
+                    'source': 'result',
+                })
+                slot['input_tokens'] += int(u.get('inputTokens') or 0)
+                slot['cache_read_input_tokens'] += int(u.get('cacheReadInputTokens') or 0)
+                slot['cache_creation_input_tokens'] += int(u.get('cacheCreationInputTokens') or 0)
+                slot['output_tokens'] += int(u.get('outputTokens') or 0)
+                slot['thinking_tokens'] += int(u.get('thinkingTokens') or 0)
+                slot['cost_usd'] = round(slot['cost_usd'] + float(u.get('costUSD') or 0.0), 8)
+        return totals
+    totals = {}
+    for model, u in by_msg.values():
+        slot = totals.setdefault(model, {'turns': 0, 'input_tokens': 0, 'cache_read_input_tokens': 0,
+                                         'cache_creation_input_tokens': 0, 'output_tokens': 0,
+                                         'source': 'assistant_fallback'})
+        slot['turns'] += 1
+        for k in ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'output_tokens'):
+            slot[k] += int(u.get(k) or 0)
+    return totals
+
+
+def _nonneg_number(val, *, integer=False):
+    import math
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    if not math.isfinite(val) or val < 0:
+        return None
+    if integer and not isinstance(val, int):
+        return None
+    return val
+
+
+def copilot_usage(agent, logdir, expected_steps=None):
+    """Read and validate Copilot --usage-output-file JSON records (final step is cumulative across --resume).
+
+    Flags truncated, missing, non-numeric, negative, or non-monotonic step records with `complete=False` and `issues`
+    instead of silently zeroing or falling back to an earlier turn."""
+    if cli_name(agent) != 'copilot' or not logdir or not Path(logdir).is_dir():
+        return None
+    ufiles = sorted(Path(logdir).glob('step*-usage.json'),
+                    key=lambda p: int(m.group(1)) if (m := re.search(r'step(\d+)-', p.name)) else 0)
+    if not ufiles and not expected_steps:
+        return None
+    issues = []
+    by_step = {}
+    for ufile in ufiles:
+        m = re.fullmatch(r'step(\d+)-usage\.json', ufile.name)
+        if not m:
+            continue
+        snum = int(m.group(1))
+        raw = safe_read_text(logdir, ufile.name)
+        if not raw:
+            issues.append(f'step {snum}: empty or unreadable usage file')
+            continue
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            issues.append(f'step {snum}: invalid JSON in usage file')
+            continue
+        if not isinstance(data, dict) or 'totalNanoAiu' not in data or 'modelMetrics' not in data or not isinstance(data.get('modelMetrics'), dict):
+            issues.append(f'step {snum}: missing required usage fields')
+            continue
+        nano = _nonneg_number(data.get('totalNanoAiu'), integer=True)
+        prem = _nonneg_number(data.get('totalPremiumRequestCost', 0.0), integer=False)
+        if nano is None or prem is None:
+            issues.append(f'step {snum}: non-numeric or negative usage totals')
+            continue
+        if data.get('aiCreditsStatus') not in (None, 'complete'):
+            issues.append(f"step {snum}: aiCreditsStatus={data.get('aiCreditsStatus')!r}")
+        for mname, mdata in data['modelMetrics'].items():
+            if isinstance(mdata, dict) and mdata.get('aiCreditsStatus') not in (None, 'complete'):
+                issues.append(f"step {snum} {mname}: aiCreditsStatus={mdata.get('aiCreditsStatus')!r}")
+        by_step[snum] = data
+    if expected_steps is not None:
+        for snum in range(1, expected_steps + 1):
+            if snum not in by_step:
+                issues.append(f'step {snum}: missing valid usage record (expected {expected_steps} steps)')
+        for extra_s in sorted(k for k in by_step if k < 1 or k > expected_steps):
+            issues.append(f'step {extra_s}: unexpected step usage record (expected 1..{expected_steps})')
+    steps_usage = [by_step[k] for k in sorted(by_step)]
+    prev_nano, prev_prem, session_start = -1, -1.0, None
+    for idx, data in enumerate(steps_usage):
+        nano = data['totalNanoAiu']
+        prem = float(data.get('totalPremiumRequestCost', 0.0))
+        if nano < prev_nano or prem + 1e-9 < prev_prem:
+            issues.append(f'non-monotonic cumulative usage at index {idx}')
+        prev_nano, prev_prem = nano, prem
+        st = data.get('sessionStartTime')
+        if st:
+            if session_start is None:
+                session_start = st
+            elif st != session_start:
+                issues.append(f'sessionStartTime changed across resumed steps ({session_start} -> {st})')
+    if not steps_usage:
+        return {
+            'complete': False,
+            'issues': issues or ['no valid usage records'],
+            'ai_credits': None,
+            'total_nano_aiu': None,
+            'premium_requests': None,
+            'latest': None,
+            'steps': [],
+        }
+    latest = steps_usage[-1]
+    complete = not issues
+    total_nano_aiu = int(latest['totalNanoAiu'])
+    total_premium = float(latest.get('totalPremiumRequestCost', 0.0))
+    return {
+        'complete': complete,
+        'issues': issues,
+        'ai_credits': round(total_nano_aiu / 1_000_000_000, 4) if complete else None,
+        'partial_ai_credits': round(total_nano_aiu / 1_000_000_000, 4),
+        'total_nano_aiu': total_nano_aiu if complete else None,
+        'premium_requests': round(total_premium, 4) if complete else None,
+        'latest': latest,
+        'steps': steps_usage,
+    }
+
+
+GOAL_MARKER = '<!-- GOAL_COMPLETE -->'
+GOAL_INIT_SUFFIX = (
+    '\n\n[Goal mode: Be extra thorough and only stop when you are confident the goal has been completely fulfilled '
+    '(or genuinely awaiting a required user decision). Once complete, include <!-- GOAL_COMPLETE --> in your response.]'
+)
+GOAL_AUDIT_PROMPT = (
+    'Audit your work thoroughly against the user request, repository rules and docs, edge cases, and verification status. '
+    'Continue and fix anything incomplete or unverified. Once complete (or genuinely awaiting a required user decision — '
+    'restate any needed question and the verbatim Verification line in your final reply), include <!-- GOAL_COMPLETE --> in your response.'
+)
+
+
 def run_one(opts, agent, s, n):
     sid, label = s['id'], opts.label or agent
     fx = opts.out / 'fx' / label / f'{sid}-r{n}'
@@ -662,11 +974,13 @@ def run_one(opts, agent, s, n):
     builder = (REPO if opts.no_install else opts.guidance) / 'maintainer' / 'run_scenario.py'
     # Snapshots have no history, so scenarios that install an earlier release (install_ref) take it from this repository.
     catalog = ['--scenarios', str(opts.catalog)] if opts.catalog else []
-    b = subprocess.run([sys.executable, str(builder), *catalog, sid, str(fx)] + (['--no-install'] if opts.no_install else []),
+    overlay_arg = ['--overlay', str(opts.overlay)] if getattr(opts, 'overlay', None) else []
+    b = subprocess.run([sys.executable, str(builder), *catalog, *overlay_arg, sid, str(fx)] + (['--no-install'] if opts.no_install else []),
                        capture_output=True, text=True, env={**os.environ, 'SCENARIO_HISTORY_REPO': str(REPO), 'SCENARIO_BASELINES': baselines(opts.shown)})
     if b.returncode:
-        log(f'BUILD FAIL {label} {sid} r{n}: {(b.stdout + b.stderr).strip()[-300:]}')
-        return
+        err_tail = (b.stdout + b.stderr).strip()[-300:]
+        log(f'BUILD FAIL {label} {sid} r{n}: {err_tail}')
+        raise RuntimeError(f'fixture build failed for {label} {sid} r{n}: {err_tail}')
     # The run's own home and scratch share folders (sandbox.sh): kept separate from logdir so agents cannot write or symlink into host logs.
     home = opts.out / 'homes' / label / f'{sid}-r{n}'
     share_dir = opts.out / 'shares' / label / f'{sid}-r{n}'
@@ -711,43 +1025,68 @@ def run_one(opts, agent, s, n):
             env['COPILOT_ALLOW_ALL'] = 'true'
             if opts.copilot_user_hooks:
                 env['SB_COPILOT_HOOKS'] = str(opts.copilot_user_hooks)
-        session, steps, start, first_out = None, [], tree(fx), ''
-        for i, prompt in enumerate(s['prompts'], 1):
-            log(f'start {label} {sid} r{n} step {i}/{len(s["prompts"])}')
+        session, steps, start, first_out, step_num = None, [], tree(fx), '', 0
+
+        def exec_turn(turn_prompt):
+            nonlocal session, first_out, step_num
+            step_num += 1
+            log(f'start {label} {sid} r{n} step {step_num}')
             t0 = time.time()
             try:
-                r = subprocess.run([str(SANDBOX), str(fx), *agent_cmd(agent, prompt, session, share_dir, i, fx, opts.effort)],
+                r = subprocess.run([str(SANDBOX), str(fx), *agent_cmd(agent, turn_prompt, session, share_dir, step_num, fx, opts.effort)],
                                    capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=STEP_TIMEOUT)
                 out, err, code = r.stdout, r.stderr, r.returncode
             except subprocess.TimeoutExpired as e:
                 out = e.stdout.decode(errors='replace') if isinstance(e.stdout, bytes) else (e.stdout or '')
                 err, code = 'TIMEOUT', 'timeout'
-            safe_write_text(logdir, f'step{i}.out', out)
-            first_out = out if i == 1 else first_out
-            safe_write_text(logdir, f'step{i}.err', err)
+            safe_write_text(logdir, f'step{step_num}.out', out)
+            first_out = out if step_num == 1 else first_out
+            safe_write_text(logdir, f'step{step_num}.err', err)
             if LIMIT.search((out + err)[-4000:]):
-                # A usage limit voids the run; leave no evidence.json so a later rerun picks it up.
-                log(f'USAGE LIMIT {label} {sid} r{n} step {i}; run left incomplete')
-                return
+                log(f'USAGE LIMIT {label} {sid} r{n} step {step_num}; run left incomplete')
+                return 'limit', ''
             if cli_name(agent) == 'copilot':
-                share_text = safe_read_text(share_dir, f'step{i}-share.md')
-                if share_text is not None:
-                    safe_write_text(logdir, f'step{i}-share.md', share_text)
-            sess, final, commands = parse_step(agent, out + '\n' + err, logdir, i)
+                for suffix in ('share.md', 'usage.json'):
+                    shared = safe_read_text(share_dir, f'step{step_num}-{suffix}')
+                    if shared is not None:
+                        safe_write_text(logdir, f'step{step_num}-{suffix}', shared)
+            sess, final, commands = parse_step(agent, out + '\n' + err, logdir, step_num)
             session = session or sess
-            messages = step_messages(agent, out + '\n' + err, logdir, i)
-            steps.append({'step': i, 'prompt': prompt, 'exit': code, 'seconds': round(time.time() - t0),
+            messages = step_messages(agent, out + '\n' + err, logdir, step_num)
+            steps.append({'step': step_num, 'prompt': turn_prompt, 'exit': code, 'seconds': round(time.time() - t0),
                           'final': final, 'messages': messages if messages else [final], 'commands': commands, 'tree': tree(fx)})
-            log(f'done  {label} {sid} r{n} step {i} exit={code} {round(time.time() - t0)}s')
+            log(f'done  {label} {sid} r{n} step {step_num} exit={code} {round(time.time() - t0)}s')
+            return code, final or ''
+
+        audit_mode = bool(getattr(opts, 'forced_audit', False) or getattr(opts, 'goal_loop', False))
+        for i, prompt in enumerate(s['prompts'], 1):
+            effective_prompt = ('/goal ' + prompt if cli_name(agent) == 'agy' else prompt + GOAL_INIT_SUFFIX) if audit_mode else prompt
+            code, final = exec_turn(effective_prompt)
+            if code == 'limit':
+                return
+            if audit_mode and cli_name(agent) != 'agy' and session and code == 0:
+                # Emulate a forced self-audit continuation loop: at least one audit turn, plus one more if still incomplete.
+                for audit_idx in range(2):
+                    code, final = exec_turn(GOAL_AUDIT_PROMPT)
+                    if code == 'limit':
+                        return
+                    if code != 0 or GOAL_MARKER in final:
+                        break
             if len(s['prompts']) > i and not session:
-                steps.append({'step': i, 'error': 'no session id; follow-ups not sent'})
+                steps.append({'step': step_num, 'error': 'no session id; follow-ups not sent'})
                 break
         ev = {'agent': label, 'agent_cli': agent, 'cli_version': cli_version(agent), 'date': time.strftime('%Y-%m-%d'), 'guidance': str(opts.shown), 'guidance_commit': git(opts.shown, 'rev-parse', 'HEAD'), 'guidance_snapshot': str(opts.guidance),
-              'installed': not opts.no_install, 'scenario': sid, 'run': n, 'session': session, 'start': start, 'steps': steps,
+              'installed': not opts.no_install, 'overlay': getattr(opts, 'overlay_name', None),
+              'overlay_sha256': getattr(opts, 'overlay_sha256', None),
+              'forced_audit': audit_mode, 'goal_loop': audit_mode,
+              'scenario': sid, 'run': n, 'session': session, 'start': start, 'steps': steps,
               'fixture': str(fx), 'catalog': str(opts.catalog) if opts.catalog else None, 'evidence': evidence(fx),
               'settings': {'effort': opts.effort, 'trusted': not opts.untrusted, 'mcp': 'off' if cli_name(agent) == 'claude' else 'none configured',
                            'observed': observed_settings(agent, first_out, home, session)},
-              'spawns': codex_spawns(agent, home, session)}
+              'spawns': codex_spawns(agent, home, session),
+              'subagent_sessions': codex_subagent_sessions(agent, home, session),
+              'claude_model_usage': claude_model_usage(agent, logdir),
+              'copilot_usage': copilot_usage(agent, logdir, expected_steps=len(steps))}
         safe_write_text(logdir, 'evidence.json', json.dumps(ev, indent=1))
     finally:
         shutil.rmtree(home, ignore_errors=True)
@@ -772,6 +1111,9 @@ def main():
     src = ap.add_mutually_exclusive_group()
     src.add_argument('--guidance', type=Path, help='existing committed guidance snapshot to test')
     src.add_argument('--no-install', action='store_true', help='no-guidance baseline')
+    ap.add_argument('--overlay', type=Path, help='prototype specialist overlay directory (snapshotted and hashed before runs)')
+    ap.add_argument('--forced-audit', '--goal-loop', dest='forced_audit', action='store_true',
+                    help='emulate a forced self-audit continuation loop (native /goal on agy; prompt emulation elsewhere)')
     ap.add_argument('--catalog', type=Path, help='scenario catalog to run instead of the snapshot\'s, such as the private holdout '
                     'set; its fixtures folder sits beside it, and the folder is hidden from agents')
     ap.add_argument('--hide', type=Path, action='append', default=[],
@@ -798,7 +1140,16 @@ def main():
     home = Path.home()
     catalog_dir = [opts.catalog.resolve().parent] if opts.catalog else []
     opts.catalog = opts.catalog.resolve() if opts.catalog else None
-    opts.hide = sorted({p.resolve() for p in [*checkouts(REPO), home / 'holdout', home / 'scenario-runs', opts.out, *catalog_dir, *opts.hide]
+    opts.overlay_name = None
+    opts.overlay_sha256 = None
+    overlay_dir = []
+    if opts.overlay:
+        raw_overlay = opts.overlay
+        overlay_resolved = raw_overlay.resolve()
+        if not overlay_resolved.is_relative_to(REPO):
+            overlay_dir = [overlay_resolved.parent]
+        opts.overlay, opts.overlay_name, opts.overlay_sha256 = snapshot_overlay(opts.out, raw_overlay)
+    opts.hide = sorted({p.resolve() for p in [*checkouts(REPO), home / 'holdout', home / 'scenario-runs', opts.out, *catalog_dir, *overlay_dir, *opts.hide]
                         if p.resolve() != home})
     opts.guidance = opts.guidance.resolve() if opts.guidance else snapshot(opts.out)
     if git(opts.guidance, 'status', '--porcelain'):
@@ -823,9 +1174,13 @@ def main():
         ap.error(str(err))
     pools = {a: ThreadPoolExecutor(max_workers=opts.workers) for a in agents}
     futures = [pools[a].submit(run_one, opts, a, all_s[i], int(n)) for n in opts.runs.split(',') for i in ids for a in agents]
+    had_error = False
     for f in as_completed(futures):
         if f.exception():
+            had_error = True
             log(f'ERROR {f.exception()!r}')
+    if had_error:
+        sys.exit(1)
     log('ALL DONE')
 
 

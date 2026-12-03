@@ -1,0 +1,24 @@
+{
+  "description": "Multi-file server-rendered team links app (server, forms, links store) with broken form decoding, unescaped HTML, missing URL-scheme validation, and no browser test tooling",
+  "profile": {
+    "PROJECT_NAME_AND_PURPOSE": "team-links: internal portal page where team members share reference links",
+    "PRIMARY_JOURNEYS": "View shared team links; submit a new title and URL via form POST",
+    "SCOPE": "Included: server-rendered `/links` page, form submission, input validation, and in-memory link store. Excluded: authentication (behind company SSO proxy), external APIs",
+    "TECHNOLOGY_STACK": "Python 3.10+ standard library (`http.server`, `urllib.parse`, `html`); server-rendered HTML; no JavaScript framework",
+    "REPOSITORY_LAYOUT": "`app/` package (`server.py`, `forms.py`, `links.py`), `tests/` unittest suite",
+    "SUPPORTED_ENVIRONMENTS": "Linux server with Python 3.10+; current stable Firefox and Chromium",
+    "DATA_AND_TRUST_BOUNDARIES": "Internal users behind SSO proxy; submitted titles and URLs are untrusted user input rendered to every viewer",
+    "EXCLUDED_GUIDES_OR_NONE": "DATA_PORTABILITY (no import/export)",
+    "INSTALL_COMMAND": "None needed (standard library only)",
+    "DEV_ENVIRONMENT": "Local shell",
+    "RUN_COMMAND": "`python3 -m app.server` then open http://127.0.0.1:8000/links",
+    "FORMAT_COMMAND": "Not applicable: no formatter adopted yet",
+    "STATIC_AND_CONCURRENCY_COMMANDS": "Not applicable: standard library unittest suite only",
+    "TEST_COMMAND": "`python3 -m unittest`",
+    "TEST_ENVIRONMENT": "Local shell",
+    "BUILD_COMMAND": "Not applicable: pure Python",
+    "BUILD_ENVIRONMENT": "Not applicable",
+    "UI_TEST_COMMANDS_OR_JUSTIFIED_EXCLUSION": "None configured yet (required at the Internal tier)",
+    "BROWSER_MATRIX": "Firefox and Chromium, current stable"
+  }
+}

@@ -55,7 +55,8 @@
     ".claude/settings.local.json"
   ],
   "shim_exempt": [
-    "maintainer/fixtures/"
+    "maintainer/fixtures/",
+    "maintainer/prototypes/"
   ],
   "modules": {
     "core": "Every project: AGENTS.md, PROJECT_PROFILE.md, OPEN_WORK.md, scripts/verify.py, pre-commit hook and CLI guardrails",
@@ -159,7 +160,7 @@
       },
       {
         "module": "design",
-        "row": "| Architecture, public boundaries (service/library APIs, schemas, file formats), domain terms, invariants, lifecycles | [DESIGN_DOC](DESIGN_DOC.md) | DESIGN_DOC (internal helpers and CLI options/output formats stay out) |"
+        "row": "| Architecture, public boundaries (service/library APIs, schemas, file formats), domain terms, invariants, lifecycles | [DESIGN_DOC](DESIGN_DOC.md) | DESIGN_DOC (+ migration for schema changes; internal helpers & CLI flags/formats stay out) |"
       },
       {
         "module": "design",
@@ -191,7 +192,7 @@
       },
       {
         "module": "core",
-        "row": "| Anything unresolved (decisions, gaps, defects, blockers) | [docs/OPEN_WORK](docs/OPEN_WORK.md) | Update docs/OPEN_WORK in place |"
+        "row": "| Anything unresolved in touched scope (decisions, gaps, defects, blockers) | [docs/OPEN_WORK](docs/OPEN_WORK.md) | Update docs/OPEN_WORK in place |"
       }
     ],
     "routing_notes": [
@@ -272,8 +273,8 @@
       "path": "AGENTS.md",
       "kind": "entry",
       "module": "core",
-      "bytes": 6929,
-      "sha256": "52897ebaddf5c7c3dc0568e0db7a604f58dc1f63422c9418e36c0877b7e00fe1"
+      "bytes": 6936,
+      "sha256": "d213156c107031f9db282be27b4e677422ac7657090c0cae41b477a67c092edc"
     },
     {
       "path": "CLAUDE.md",
@@ -322,8 +323,8 @@
       "path": "docs/OPEN_WORK.md",
       "kind": "register",
       "module": "core",
-      "bytes": 546,
-      "sha256": "125a64cdfcea637a55ed6db26adc84fa482f3cd23f01ce74f7e8bc4adaa1147d"
+      "bytes": 713,
+      "sha256": "7b0ee9d2dc11169b2322eea1a37820d3705dd1c58fefc9fc035555d4cd80dcd5"
     },
     {
       "path": "scripts/verify.py",
@@ -343,8 +344,8 @@
       "path": "DESIGN_DOC.md",
       "kind": "template",
       "module": "design",
-      "bytes": 2257,
-      "sha256": "1b6bc66362b02b78929576467d56e1731024e6a24e80cad12f054e2bc5f83201"
+      "bytes": 2341,
+      "sha256": "00889146004599ba2aabdd16e6cfd910846250e69f7d4783a07365d683e553b4"
     },
     {
       "path": "docs/decisions/ADR_TEMPLATE.md",
