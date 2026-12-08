@@ -91,7 +91,7 @@ POLICY = {
 def case_tiers(tmp):
     for tier, features in (('prototype', ''), ('internal', ''), ('internal', 'release-review'),
                            ('production', 'ui'), ('enterprise', 'ui,ui-design'), ('prototype', 'embedded'),
-                           ('internal', 'stack-go'), ('internal', 'stack-rust')):
+                           ('internal', 'stack-go'), ('internal', 'stack-rust'), ('internal', 'stack-react-native')):
         target = tmp / f't-{tier}-{features or "none"}'
         target.mkdir()
         install(target, '--tier', tier, '--features', features)
