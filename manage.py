@@ -66,7 +66,7 @@ TIER_AUDIENCE = {
     'production': 'external users or uptime commitments',
     'enterprise': 'roles, traceability, supply chain',
 }
-NOT_IN_V2 = ('enterprise', 'ui-design', 'embedded')
+NOT_IN_V2 = ('enterprise', 'ui-design', 'embedded', 'stack-react-native')
 V3_MODULE_MAP = {
     'core': ('core',),
     'design': ('design',),
@@ -78,6 +78,7 @@ V3_MODULE_MAP = {
     'ui': ('ui',),
     'stack-go': ('stack-go',),
     'stack-rust': ('stack-rust',),
+    'stack-react-native': ('stack-react-native',),
     'embedded': ('embedded',),
 }
 GUARDRAIL_FILES = {
@@ -1586,7 +1587,7 @@ def main():
     parser.add_argument('--force', action='store_true', help='with --install, overwrite existing files')
     parser.add_argument('--tier', choices=['prototype', 'internal', 'production', 'enterprise'],
                         help='with --install, install the core plus the modules this tier requires')
-    parser.add_argument('--features', default='', help='with --install, comma-separated features: release-review, ui, ui-design, stack-go, stack-rust, embedded')
+    parser.add_argument('--features', default='', help='with --install, comma-separated features: release-review, ui, ui-design, stack-go, stack-rust, stack-react-native, embedded')
     parser.add_argument('--tools', default='', help='with --install, comma-separated tools: claude, codex, antigravity, copilot (default all)')
     parser.add_argument('--all', action='store_true', help='with --install, every module except enterprise, ui-design & embedded')
     parser.add_argument('--dry-run', action='store_true', help='with --install, list what would be copied and write nothing')
