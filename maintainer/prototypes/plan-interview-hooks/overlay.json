@@ -1,0 +1,6 @@
+{
+  "name": "plan-interview-hooks",
+  "description": "Plan-interview overlay with two hooks for Copilot CLI and Claude Code: a stop check that the reply holds a question with a recommended answer, and a gate on project edits until the owner replies. No agent profiles.",
+  "files": "files",
+  "agents_append": "AGENTS.append.md"
+}

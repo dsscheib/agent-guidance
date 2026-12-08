@@ -36,9 +36,10 @@ Earlier v1–v3 work evaluated cheaper/mid-tier models across ~50-file installs;
 | [SCENARIOS.md](SCENARIOS.md) | Active scenario catalog, pass criteria, and instructions for manual and automated runs |
 | [RESULTS.md](RESULTS.md) | Clean v4 log of scenario runs (v1–v3 archive at commit `ce9ffe2`) |
 | [AUDIT.md](AUDIT.md) | Independent pre-release / consequential-merge audit checklist |
-| [V5_SPEC_COMPILER_STUDY.md](V5_SPEC_COMPILER_STUDY.md) | Version 5 Spec-Compiler vs. right-sized solo study, Copilot token economics, and 348-run cross-vendor benchmarks |
+| [V5_STUDY.md](V5_STUDY.md) | Version 5 study report (draft): models, planning, review and delegation on two held-out task sets and on a real project, with what an engineering lead can do with it |
+| [V5_SPEC_COMPILER_STUDY.md](V5_SPEC_COMPILER_STUDY.md) | Version 5 Spec-Compiler vs. right-sized solo study, Copilot token economics, and 348-run cross-vendor benchmarks (development batches only; superseded by V5_STUDY.md for conclusions) |
 | [`run_scenario.py`](run_scenario.py) & [`scenarios.json`](scenarios.json) | Reproducible scenario fixture builder and machine-readable scenario definitions |
 | [`test_install.py`](test_install.py) | Deterministic test suite for `--install`, tiers, tools, budgets, `--verify`, `agent-team` interop, and upgrades |
-| [`prototypes/`](prototypes/) | Neutral prototype generator (`sync_prototypes.py`) and 4-CLI Spec-Compiler overlays (`spec-compiler`, `selective-spec-compiler`, `selective-spec-compiler-sol`) |
+| [`prototypes/`](prototypes/) | Neutral prototype generator (`sync_prototypes.py`) and its 4-CLI experimental overlays: planner at the start (`spec-compiler`, `selective-spec-compiler`, `selective-spec-compiler-sol`, `selective-spec-compiler-copilot-sol`), reviewer at the end (`review-at-end-sol`), a cheaper implementer (`delegate-down-terra`), and a text-only plan structure with no agent profiles (`plan-template`) |
 | [`roles/`](roles/) | Maintainer team role definitions (`guidance-editor`, `tooling-engineer`, `scenario-evaluator`, `guidance-auditor`) |
-| [`harness/`](harness/) | Bubblewrap sandbox, multi-CLI runner (`run.py`), automatic scorer (`score.py`), and unit tests (`test_score.py`) |
+| [`harness/`](harness/) | Bubblewrap sandbox, multi-CLI runner with plan-driven study arms (`run.py`), automatic scorer with hidden probes for external catalogs (`score.py`), cost and comparison report (`study_report.py`), and unit tests (`test_score.py`, which also runs `test_probes.py`, `test_run_plan.py` and `test_study_report.py`) |

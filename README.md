@@ -1,6 +1,6 @@
 # Reusable project guidance (v4)
 
-Lean project instructions, tiers, templates, and deterministic verification built for strong frontier supervisor models coordinating `agent-team` specialists. It works with Claude Code, Codex, Antigravity, Copilot CLI, and any agent that reads `AGENTS.md`. It is a starting point for a project—not evidence of implementation, testing, deployment authorization, or release acceptance.
+Lean project instructions, tiers, templates, and deterministic verification built for a capable model working alone, with `agent-team` specialists as an option. It works with Claude Code, Codex, Antigravity, Copilot CLI, and any agent that reads `AGENTS.md`. It is a starting point for a project—not evidence of implementation, testing, deployment authorization, or release acceptance.
 
 ## Quick start
 
@@ -22,7 +22,7 @@ For a new project:
 
    Fresh installs omit optional sections that do not apply (such as `## Release qualification profile` below `production`). Running `--install` again never overwrites customized files without `--force`; it updates `.guidance.json`, refreshes generated tables inside `AGENTS.md`, adds applicable sections and inventory rows in `PROJECT_PROFILE.md`, updates unmodified guardrail files when modules change, preserves custom sections appended to `AGENTS.md` (such as an `agent-team` install), and refuses without upgrading if run from a different guidance commit (use `--plan-upgrade`).
 
-2. **Add specialist subagents (recommended):** install this guidance first, then run [agent-team](https://github.com/dsscheib/agent-team) with a preset or roles. For example, from the team checkout:
+2. **Add specialist subagents (optional):** on changes to existing software, one session passed as often as a supervisor with a specialist in our tests, and over the whole task mix (new builds included) it cost less per passing change. Add a team for independent review, for new builds, or for work that splits into parallel ownership, such as a board, its firmware and its enclosure. Install this guidance first, then run [agent-team](https://github.com/dsscheib/agent-team) with a preset or roles. For example, from the team checkout:
 
    ```sh
    python3 bootstrap.py --project /path/to/project --platforms claude antigravity codex copilot \
@@ -53,10 +53,13 @@ Pick the lowest tier whose risks match your project; see [Tier gate expectations
 
 | Tier | Intended use | Included modules & extras |
 |---|---|---|
+| `notes` | Any project that will not adopt the package yet | One short `AGENTS.md` of project facts (commands, git policy, scope and open decisions) and the pointer a tool needs to load it. No rules, verifier, hooks or registers |
 | `prototype` | Small / personal experiments | Core guidance, verifier, open-work register (`--features release-review` optional) |
 | `internal` | Trusted users, data that matters | Adds `DESIGN_DOC.md` and `docs/RUNBOOKS.md` (`--features release-review` optional) |
 | `production` | External users or uptime commitments | Adds `release-review`, `release-readiness`, readiness & verification registers |
 | `enterprise` | Roles, traceability, supply chain | Adds `docs/ENTERPRISE.md`, PR template, CI/supply-chain gate rows, strict guardrails |
+
+In our tests on fifteen held-out tasks from short requests (twelve changes to existing code and three new builds), on the two models we tried, the work passed about as often with no guidance file as with the `notes` file or the full package: the largest gap was two passes of thirty, too small for the tests to tell apart. Each task was one session's work. The higher tiers add upkeep (current documents, computed verification, release gates), which those tests did not measure. Installing a higher tier over `notes` carries the values you filled in into `PROJECT_PROFILE.md` and keeps any line it cannot place.
 
 ## Agent support and selective skills
 

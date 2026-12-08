@@ -1,0 +1,6 @@
+{
+  "name": "plan-interview",
+  "description": "Plan-interview overlay: an on-demand skill that questions the owner once, with a recommended answer for each question, before a plan. No agent profiles.",
+  "files": "files",
+  "agents_append": "AGENTS.append.md"
+}

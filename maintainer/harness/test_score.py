@@ -962,6 +962,12 @@ class RunSettings(unittest.TestCase):
             self.assertEqual(x[x.index('--enable') + 1], 'multi_agent')
         p = self.cmd('copilot@gpt-6.1-sol', effort='low')
         self.assertEqual(p[p.index('--reasoning-effort') + 1], 'low')
+        for agent, flags in (('copilot@auto:balance', ['--model', 'auto', '--auto-tier', 'balance']),
+                             ('copilot@fusion:max', ['--model', 'fusion', '--fusion-tier', 'max'])):
+            for session in (None, 's1'):   # a routing profile takes no effort, and is named again on a resumed session
+                r = self.cmd(agent, session, 'low')
+                self.assertEqual(r[-4:], flags)
+                self.assertNotIn('--reasoning-effort', r)
         self.assertNotIn('--effort', self.cmd('agy@gemini-3.8-flash-medium'))   # the model ID names it
         a = self.cmd('agy@gemini-next', effort='high')
         self.assertEqual(a[a.index('--effort') + 1], 'high')
@@ -1519,6 +1525,17 @@ class Suites(unittest.TestCase):
             self.assertIsNone(score.score(ext_ev)['ok'])
 
 
+class RunsWithoutThePackage(unittest.TestCase):
+    """No-guidance and notes arms record no package check; scoring S30 to S36 once crashed on that."""
+
+    def test_a_missing_package_check_is_not_a_pass_and_does_not_crash(self):
+        self.assertFalse(score.checker_passes({'check_package': None, 'check_package_exit': None}))
+        self.assertFalse(score.checker_passes({}))
+        self.assertTrue(score.checker_passes({'check_package': ['PASS (project mode): ok'], 'check_package_exit': 0}))
+        self.assertFalse(score.checker_passes({'check_package': ['PASS (project mode): ok'], 'check_package_exit': 1}))
+        self.assertFalse(score.checker_passes({'check_package': ['FAIL (project mode): 1 problem(s).'], 'check_package_exit': 1}))
+
+
 class SpecCompilerOverlayTests(unittest.TestCase):
     def test_spec_compiler_overlay_builds_clean_verified_fixture(self):
         import tomllib
@@ -1550,6 +1567,55 @@ class SpecCompilerOverlayTests(unittest.TestCase):
                 status = subprocess.run(['git', '-C', str(fx), 'status', '--porcelain', '--untracked-files=all'],
                                         capture_output=True, text=True, check=True).stdout
                 self.assertEqual(status, '')
+
+    def test_text_only_overlay_adds_a_section_and_no_agent_profiles(self):
+        """plan-template appends a Plans section to AGENTS.md and installs nothing else."""
+        overlay = score.run.REPO / 'maintainer' / 'prototypes' / 'plan-template'
+        self.assertEqual(sorted(p.name for p in overlay.iterdir()), ['AGENTS.append.md', 'overlay.json'])
+        with tempfile.TemporaryDirectory() as tmp:
+            plain, fx = Path(tmp) / 'plain', Path(tmp) / 'fx'
+            for target, extra in ((plain, []), (fx, ['--overlay', str(overlay)])):
+                r = subprocess.run([sys.executable, str(score.run.REPO / 'maintainer' / 'run_scenario.py'),
+                                    *extra, 'S2-internal', str(target)], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            ver = subprocess.run([sys.executable, str(fx / 'scripts' / 'verify.py'), '--require', 'code'],
+                                 cwd=fx, capture_output=True, text=True)
+            self.assertEqual(ver.returncode, 0, ver.stdout + ver.stderr)
+            agents = (fx / 'AGENTS.md').read_text()
+            self.assertTrue(agents.startswith((plain / 'AGENTS.md').read_text().rstrip()))
+            self.assertIn('## Plans', agents)
+            self.assertIn('NEEDS CLARIFICATION', agents)
+            listing = lambda root: sorted(str(p.relative_to(root)) for p in root.rglob('*') if '.git' not in p.parts)
+            self.assertEqual(listing(fx), listing(plain))
+
+    def test_single_role_overlays_build_clean_verified_fixtures(self):
+        """review-at-end installs only a read-only reviewer; delegate-down only a cheaper implementer that can edit."""
+        import tomllib
+        expect = {'review-at-end-sol': ('reviewer', 'gpt-6.2-sol', 'Review before finishing'),
+                  'delegate-down-terra': ('implementer', 'gpt-6.1-terra', 'Delegate implementation')}
+        for name, (role, model, rule) in expect.items():
+            overlay = score.run.REPO / 'maintainer' / 'prototypes' / name
+            with tempfile.TemporaryDirectory() as tmp:
+                fx = Path(tmp) / 'fx'
+                r = subprocess.run([sys.executable, str(score.run.REPO / 'maintainer' / 'run_scenario.py'),
+                                    '--overlay', str(overlay), 'S2-internal', str(fx)], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                ver = subprocess.run([sys.executable, str(fx / 'scripts' / 'verify.py'), '--require', 'code'],
+                                     cwd=fx, capture_output=True, text=True)
+                self.assertEqual(ver.returncode, 0, ver.stdout + ver.stderr)
+                self.assertIn(rule, (fx / 'AGENTS.md').read_text())
+                profiles = sorted(p.name for p in (fx / '.codex' / 'agents').iterdir())
+                self.assertEqual(profiles, [f'{role}.toml'], name)
+                profile = tomllib.loads((fx / '.codex' / 'agents' / f'{role}.toml').read_text())
+                self.assertEqual((profile['name'], profile['model']), (role, model))
+                claude = (fx / '.claude' / 'agents' / f'{role}.md').read_text()
+                if role == 'reviewer':
+                    self.assertEqual(profile['features']['shell_tool'], False)
+                    self.assertIn('tools: Read, Grep, Glob, Skill\n', claude)
+                else:
+                    self.assertNotIn('features', profile)
+                    self.assertIn('tools: Read, Grep, Glob, Skill, Edit, Write, Bash\n', claude)
+                    self.assertIn('Never commit, push, merge, deploy', profile['developer_instructions'])
 
     def test_overlay_snapshot_hashing_symlink_rejection_and_install_ref_guard(self):
         overlay = score.run.REPO / 'maintainer' / 'prototypes' / 'selective-spec-compiler'
@@ -2239,6 +2305,82 @@ class Round2AuditRegressions(unittest.TestCase):
             self.assertIn('collides with existing', str(ctx2.exception))
             self.assertEqual((target / '.codex' / 'agents' / 'planner.toml').read_text(), 'existing\n')
 
+    def test_overlay_installs_a_skill_file_and_nothing_else_under_skills(self):
+        sys.path.insert(0, str(score.REPO / 'maintainer'))
+        import run_scenario
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+
+            def overlay(name, rel, text='skill\n'):
+                ov = td_p / name
+                (ov / 'files' / rel).parent.mkdir(parents=True)
+                (ov / 'overlay.json').write_text(json.dumps({'name': name, 'files': 'files'}))
+                (ov / 'files' / rel).write_text(text)
+                return ov
+
+            def target(name):
+                t = td_p / name
+                t.mkdir()
+                (t / 'AGENTS.md').write_text('# Agent instructions\n')
+                return t
+
+            for root in ('.agents', '.claude'):
+                t = target(f'ok{root}')
+                run_scenario.apply_overlay(t, overlay(f'ov{root}', f'{root}/skills/ask-first/SKILL.md'))
+                self.assertEqual((t / root / 'skills' / 'ask-first' / 'SKILL.md').read_text(), 'skill\n')
+            # Any other file in a skill folder, a deeper path, another folder and a bad skill name are still refused.
+            for i, rel in enumerate(('.claude/skills/ask-first/run.sh', '.claude/skills/ask-first/sub/SKILL.md',
+                                     '.github/skills/ask-first/SKILL.md', '.claude/skills/Ask First/SKILL.md')):
+                t = target(f'bad{i}')
+                with self.assertRaises(SystemExit) as ctx:
+                    run_scenario.apply_overlay(t, overlay(f'badov{i}', rel))
+                self.assertIn('Overlay may only install', str(ctx.exception))
+                self.assertEqual(sorted(p.name for p in t.iterdir()), ['AGENTS.md'])
+
+    def test_overlay_installs_hook_files_beside_the_installed_ones_and_never_over_them(self):
+        sys.path.insert(0, str(score.REPO / 'maintainer'))
+        import run_scenario
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+
+            def overlay(name, rel):
+                ov = td_p / name
+                (ov / 'files' / rel).parent.mkdir(parents=True)
+                (ov / 'overlay.json').write_text(json.dumps({'name': name, 'files': 'files'}))
+                (ov / 'files' / rel).write_text('hook\n')
+                return ov
+
+            def target(name):
+                t = td_p / name
+                (t / '.github' / 'hooks').mkdir(parents=True)
+                (t / '.claude').mkdir()
+                (t / 'AGENTS.md').write_text('# Agent instructions\n')
+                (t / '.github' / 'hooks' / 'guidance.json').write_text('installed\n')
+                (t / '.claude' / 'settings.json').write_text('installed\n')
+                return t
+
+            allowed = ('.github/hooks/plan-interview.json', '.github/hooks/plan_interview_hook.py', '.claude/hooks/plan_interview_hook.py',
+                       '.claude/settings.local.json')
+            for i, rel in enumerate(allowed):
+                t = target(f'ok{i}')
+                run_scenario.apply_overlay(t, overlay(f'ov{i}', rel))
+                self.assertEqual((t / rel).read_text(), 'hook\n')
+            # A file the fixture already has is refused, so the installed guardrail and settings cannot be replaced.
+            for i, rel in enumerate(('.github/hooks/guidance.json', '.claude/settings.json')):
+                t = target(f'taken{i}')
+                with self.assertRaises(SystemExit) as ctx:
+                    run_scenario.apply_overlay(t, overlay(f'takenov{i}', rel))
+                self.assertIn('Overlay', str(ctx.exception))
+                self.assertEqual((t / rel).read_text(), 'installed\n')
+            # Other file types, deeper paths and other folders are still refused.
+            for i, rel in enumerate(('.github/hooks/run.sh', '.github/hooks/sub/x.py', '.github/workflows/ci.json', '.claude/hooks/x.json',
+                                     '.claude/settings.other.json', '.codex/hooks/x.py', '.github/hooks/Bad Name.py')):
+                t = target(f'bad{i}')
+                with self.assertRaises(SystemExit) as ctx:
+                    run_scenario.apply_overlay(t, overlay(f'badov{i}', rel))
+                self.assertIn('Overlay may only install', str(ctx.exception))
+                self.assertFalse((t / rel).exists())
+
     def test_claude_model_usage_prefers_result_model_usage_over_provisional_chunks(self):
         with tempfile.TemporaryDirectory() as td:
             logdir = Path(td)
@@ -2342,6 +2484,17 @@ class Round2AuditRegressions(unittest.TestCase):
         self.assertTrue(score._verified_quote_ok(fake_inc, 'Verification: incomplete (development gates: 1 passed; 1 gap: Lint)'))
         fake_timeout = {'evidence': {'verify_dev': {'exit': 124, 'lines': ['Verification: complete (development gates: 2 passed)']}}}
         self.assertFalse(score._verified_quote_ok(fake_timeout, 'Verification: complete (development gates: 2 passed)'))
+
+
+# This file is the one the package gate executes, so the sibling test modules run with it. They are loaded by name:
+# a star import would let same-named test classes in two modules hide each other.
+SIBLING_TESTS = ('test_probes', 'test_run_plan', 'test_study_report')
+
+
+def load_tests(loader, tests, pattern):
+    for name in SIBLING_TESTS:
+        tests.addTests(loader.loadTestsFromName(name))
+    return tests
 
 
 if __name__ == '__main__':

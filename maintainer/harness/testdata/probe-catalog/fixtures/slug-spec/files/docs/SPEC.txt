@@ -1,0 +1,5 @@
+slugify(text)
+
+- Accented letters become their plain ASCII letters (Crème -> creme).
+- Everything else behaves as it does today: lower case, letters and digits only,
+  words joined by one hyphen, nothing at either end.

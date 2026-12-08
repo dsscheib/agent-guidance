@@ -1,0 +1,5 @@
+{
+  "name": "plan-template",
+  "description": "Plan-template overlay: a Plans section in AGENTS.md that structures a plan written for approval. No agent profiles.",
+  "agents_append": "AGENTS.append.md"
+}

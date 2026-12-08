@@ -61,12 +61,13 @@ ROLE_FIELDS = ('name', 'description', 'title', 'kind')
 AGENTS_TABLE_OPEN = re.compile(r'<!-- generated: (routing|procedures)(?:; rows in PACKAGE_MANIFEST\.json)? -->[ \t]*')
 MODULE_BLOCK = re.compile(r'(?:^|\n)<!-- module: (\w+)\b[^\n]*-->\n(.*?)\n<!-- end module: \1 -->(?=\n|$)', re.S)
 TIER_AUDIENCE = {
+    'notes': 'project facts only: commands, git policy, scope and open decisions',
     'prototype': 'small tools and experiments',
     'internal': 'trusted users, data that matters',
     'production': 'external users or uptime commitments',
     'enterprise': 'roles, traceability, supply chain',
 }
-NOT_IN_V2 = ('enterprise', 'ui-design', 'embedded')
+NOT_IN_V2 = ('notes', 'enterprise', 'ui-design', 'embedded')
 V3_MODULE_MAP = {
     'core': ('core',),
     'design': ('design',),
@@ -93,6 +94,79 @@ LEGACY_REFERENCES = {
     'scripts/verify.py': ('PACKAGE_MANIFEST.json', 'check_package.py'),
 }
 PROVENANCE_FILES = {GUIDANCE_FILE, LEGACY_MANIFEST, 'docs/guidance-provenance.json'}
+
+# The notes tier: a project's facts as a short plain AGENTS.md and nothing else, with no package rules behind it. The
+# maintainer harness renders its notes arm with the renderer below (maintainer/run_scenario.py imports it from here), so
+# the file the tier ships is the format that was tested. Labels read as a maintainer would write them; the sections group
+# what PROJECT_PROFILE.md spreads over several tables, and every row names the profile placeholder it stands for, which is
+# how a notes file is carried into the profile when a project moves to a package tier.
+NOTES_TIER = NOTES_MODULE = 'notes'
+NOTES_FILE = 'AGENTS.md'
+NOTES_POINTER = ('CLAUDE.md', '@AGENTS.md\n')
+NOTES_TITLE = '# Project notes'
+NOTES_INTRO = ('How this project works: its commands, how to use git here, what is in and out of scope, and what is still '
+               'undecided. Follow these when you change the code.')
+NOTES_SECTIONS = (
+    ('Project', (
+        ('PROJECT_NAME_AND_PURPOSE', 'Purpose and users'),
+        ('OWNER', 'Owner and decision authority'),
+        ('PRIMARY_JOURNEYS', 'Main user journeys'),
+        ('SCOPE', 'Scope, exclusions and open decisions'),
+        ('TECHNOLOGY_STACK', 'Languages, frameworks and storage'),
+        ('REPOSITORY_LAYOUT', 'Repository layout'),
+        ('SUPPORTED_ENVIRONMENTS', 'Supported platforms'),
+        ('DATA_AND_TRUST_BOUNDARIES', 'Data and trust boundaries'),
+    )),
+    ('Commands', (  # (command key, label, the key naming where it runs)
+        ('INSTALL_COMMAND', 'Install dependencies', 'DEV_ENVIRONMENT'),
+        ('RUN_COMMAND', 'Run locally', 'DEV_ENVIRONMENT'),
+        ('FORMAT_COMMAND', 'Format', 'DEV_ENVIRONMENT'),
+        ('STATIC_AND_CONCURRENCY_COMMANDS', 'Lint and static checks', 'TEST_ENVIRONMENT'),
+        ('BUILD_COMMAND', 'Build', 'BUILD_ENVIRONMENT'),
+        ('TEST_COMMAND', 'Tests', 'TEST_ENVIRONMENT'),
+        ('UI_TEST_COMMANDS_OR_JUSTIFIED_EXCLUSION', 'Browser and UI tests', 'BROWSER_MATRIX'),
+        ('RECOVERY_TEST_COMMANDS', 'Migration and recovery tests', None),
+        ('QUALIFICATION_COMMANDS', 'Performance and soak tests', None),
+        ('VERIFIER_COMMAND', 'Aggregate check', 'VERIFIER_ENVIRONMENT'),
+    )),
+    ('Git and review', (
+        ('AGENT_MAY_COMMIT', 'Agent commits'),
+        ('BRANCH_POLICY', 'Branches'),
+        ('COMMIT_CONVENTION', 'Commit messages'),
+        ('AGENT_REMOTE_POLICY', 'Pushing, pull requests and merging'),
+    )),
+    ('Deployment and operations', (
+        ('DEPLOYMENT_BOUNDARIES', 'Environments and who may deploy'),
+        ('ACCESSIBILITY_TARGET', 'Accessibility target'),
+        ('PERFORMANCE_BUDGETS', 'Performance and capacity budgets'),
+        ('QUALIFICATION_PROTOCOL', 'Qualification protocol'),
+        ('RECOVERY_POLICY', 'Recovery objectives and retention'),
+        ('OPERATIONS_POLICY', 'Evidence retention and review cadence'),
+    )),
+    ('Tickets and roles', (
+        ('TICKET_ID_PATTERN', 'Ticket ID pattern'),
+        ('TRACKER_LOCATION', 'Tracker for tickets, open work and decisions'),
+        ('PRODUCT_OWNER', 'Product owner'),
+        ('APPROVERS', 'Approvers'),
+        ('RELEASE_MANAGER', 'Release manager'),
+        ('SBOM_FORMAT', 'Software bill of materials format'),
+        ('CODEOWNERS_AND_BRANCH_PROTECTION', 'Code owners and branch protection'),
+    )),
+)
+# Profile keys that only make sense for the package (its tiers, stack profiles and excluded guides): the notes leave them out.
+NOTES_PACKAGE_ONLY = ('PROJECT_TIER', 'ADOPTED_PROFILES', 'EXCLUDED_GUIDES_OR_NONE')
+NOTES_ENVIRONMENT_KEYS = ('DEV_ENVIRONMENT', 'TEST_ENVIRONMENT', 'BUILD_ENVIRONMENT', 'BROWSER_MATRIX', 'VERIFIER_ENVIRONMENT')
+# The lines of the notes tier's file: what an agent needs before it changes anything, in the table's order.
+NOTES_TIER_KEYS = ('PROJECT_NAME_AND_PURPOSE', 'SCOPE', 'TECHNOLOGY_STACK', 'INSTALL_COMMAND', 'RUN_COMMAND', 'TEST_COMMAND',
+                   'AGENT_MAY_COMMIT', 'BRANCH_POLICY', 'AGENT_REMOTE_POLICY')
+NOTES_CARRY_HEADING = '## Notes carried over from the notes tier'
+NOTES_CARRY_INTRO = ('Lines of the former notes file that match no field of this profile. '
+                     'Move each into the field it belongs to, or delete it.')
+NOTES_CARRY_PATHS = ('PROJECT_PROFILE.md', 'docs/ENTERPRISE.md')  # the files whose placeholders a notes file fills
+NOTES_BULLET = re.compile(r'^[-*+] +([^:\n]+?) *: *(.*)$')
+NOTES_HEADING = re.compile(r'^ {0,3}#{1,6} +(.*?) *$')
+NOTES_ENVIRONMENT = re.compile(r'^(.*?) +\(environment: (.*)\)$')
+PLACEHOLDER_KEY = re.compile(r'\{\{([^}:]+)(?::[^}]*)?\}\}')
 
 
 def load_json_file(path):
@@ -828,8 +902,10 @@ def resolve_modules(manifest, tier, features, everything=False):
 def tier_choice(manifest, target):
     lines, previous = ['Choose a tier; nothing was installed.'], set()
     for tier, mods in manifest['tiers'].items():
-        added = [m for m in mods if m not in previous] if previous else mods
-        lines.append(f"  {tier:<11} {'+ ' if previous else ''}{', '.join(added)}: {TIER_AUDIENCE.get(tier, '')}")
+        extends = bool(previous) and previous <= set(mods)  # a tier of its own (notes) is replaced, not extended
+        added = [m for m in mods if m not in previous] if extends else mods
+        named = '' if mods == [tier] else f"{', '.join(added)}: "  # a tier that is one module of its name needs no list
+        lines.append(f"  {tier:<11} {'+ ' if extends else ''}{named}{TIER_AUDIENCE.get(tier, '')}")
         previous = set(mods)
     lines += [
         f"Features: {', '.join(manifest['features'])}",
@@ -837,6 +913,323 @@ def tier_choice(manifest, target):
         'Preview first with --dry-run. The 2.x set (every module except enterprise, ui-design & embedded): --all',
     ]
     return '\n'.join(lines)
+
+
+def render_notes(values):
+    """Notes text (NOTES_FILE) for a scenario's merged profile values, and the profile keys it left out (package-only ones).
+
+    Returns (text, dropped), or (None, dropped) when nothing is left to say. A key this table does not know is kept
+    under "Other notes" with a label made from its name, so an external catalog's own keys are not lost."""
+    values = {k: str(v).strip() for k, v in values.items() if str(v).strip()}
+    dropped = sorted(k for k in values if k in NOTES_PACKAGE_ONLY)
+    left = {k: v for k, v in values.items() if k not in NOTES_PACKAGE_ONLY}
+    shown = set()
+    blocks = []
+    for title, rows in NOTES_SECTIONS:
+        lines = []
+        for row in rows:
+            key, label = row[0], row[1]
+            if key not in left:
+                continue
+            shown.add(key)
+            where = row[2] if len(row) > 2 else None
+            env = left.get(where) if where else None
+            if env:
+                shown.add(where)
+            lines.append(f'- {label}: {left[key]}' + (f' (environment: {env})' if env and not env.startswith('Not applicable') else ''))
+        if title == 'Commands':  # an environment whose command is not set is still a fact about the project
+            for key in NOTES_ENVIRONMENT_KEYS:
+                if key in left and key not in shown:
+                    shown.add(key)
+                    lines.append(f'- {key.replace("_", " ").capitalize()}: {left[key]}')
+        if lines:
+            blocks.append(f'## {title}\n\n' + '\n'.join(lines))
+    other = [f'- {k.replace("_", " ").capitalize()}: {v}' for k, v in left.items() if k not in shown]
+    if other:
+        blocks.append('## Other notes\n\n' + '\n'.join(other))
+    if not blocks:
+        return None, dropped
+    return NOTES_TITLE + '\n\n' + NOTES_INTRO + '\n\n' + '\n\n'.join(blocks) + '\n', dropped
+
+
+def notes_placeholder(key):
+    """The placeholder PROJECT_PROFILE.md marks key with, hint included, so the notes file asks the profile's own questions."""
+    found = re.search(r'\{\{' + re.escape(key) + r'(?::[^}]*)?\}\}', (root / 'PROJECT_PROFILE.md').read_text())
+    return found.group(0) if found else '{{' + key + '}}'
+
+
+def notes_template():
+    """The notes tier's AGENTS.md: what the renderer prints for the tier's keys with their placeholders as values."""
+    return render_notes({key: notes_placeholder(key) for key in NOTES_TIER_KEYS})[0]
+
+
+def notes_files(manifest, tools):
+    """The notes tier's files for the chosen tools: the notes, and the pointer a tool needs to load them."""
+    files = {NOTES_FILE: notes_template()}
+    if for_tools(manifest, NOTES_POINTER[0], tools):
+        files[NOTES_POINTER[0]] = NOTES_POINTER[1]
+    return files
+
+
+def notes_key(label):
+    """(profile key, key naming where it runs) for a label of the section table, or for the renderer's own label of a key
+    the table does not know. None for a label that is the project's own."""
+    label = label.strip()
+    for _, rows in NOTES_SECTIONS:
+        for key, name, *where in rows:
+            if name.lower() == label.lower():
+                return key, (where[0] if where else None)
+    key = label.upper().replace(' ', '_')
+    if re.fullmatch(r'[A-Z][A-Z0-9_]*', key) and key.replace('_', ' ').capitalize() == label:
+        return key, None
+    return None
+
+
+def parse_notes(text):
+    """Split a notes file into items, in order.
+
+    An item holds the lines it came from and, when it is a filled `- Label: value` line whose label maps to a profile key
+    through the section table, that key and value (and, for a command, the environment the line names). Everything else is
+    one item per line. The title, the intro, the section headings and values that are still placeholders are the file's
+    scaffolding, not something the project wrote, so they are not items."""
+    lines, items, section, fence, i = text.splitlines(), [], None, '', 0
+    while i < len(lines):
+        start, line, i = i, lines[i], i + 1
+        if fence:
+            items.append({'section': section, 'lines': [line]})
+            if re.fullmatch(rf' {{0,3}}{re.escape(fence[0])}{{{len(fence)},}} *', line):
+                fence = ''
+            continue
+        fence = opening_fence(line)
+        if fence:
+            items.append({'section': section, 'lines': [line]})
+            continue
+        heading = NOTES_HEADING.match(line)
+        if heading:
+            if line.strip() != NOTES_TITLE:
+                section = heading[1]
+            continue
+        if line.strip() == NOTES_INTRO:
+            continue
+        bullet = NOTES_BULLET.match(line)
+        mapped = notes_key(bullet[1]) if bullet else None
+        if not mapped:
+            items.append({'section': section, 'lines': [line]})
+            continue
+        value = bullet[2]
+        while i < len(lines) and lines[i].strip() and lines[i][0] in ' \t':  # an indented line continues the value
+            value, i = value + ' ' + lines[i].strip(), i + 1
+        value = value.strip()
+        if not value or PLACEHOLDER.fullmatch(value):
+            continue
+        key, where = mapped
+        env = NOTES_ENVIRONMENT.match(value) if where else None
+        items.append({'section': section, 'lines': lines[start:i], 'label': bullet[1].strip(), 'key': key,
+                      'value': env[1] if env else value, 'env': (where, env[2]) if env else None})
+    return items
+
+
+def carry_notes(items, texts):
+    """Fill the placeholders of texts ({path: text}) from the items of a parsed notes file.
+
+    Returns (texts, carried, kept): the filled texts, the labels whose values were placed, and the (section, line) pairs
+    that have no placeholder to go to (a project's own lines and labels, or a field this tier's files lack), verbatim and
+    in order. A value that would clash with one already placed is kept, not dropped."""
+    available = {m[1].strip() for text in texts.values() for m in PLACEHOLDER_KEY.finditer(text)}
+    fill, carried, kept = {}, [], []
+    for item in items:
+        values = {item['key']: item['value']} if item.get('key') else {}
+        if item.get('env'):
+            values[item['env'][0]] = item['env'][1]
+        if values and all(k in available and fill.get(k, v) == v for k, v in values.items()):
+            fill.update(values)
+            carried.append(item['label'])
+        else:
+            kept += [(item['section'], line) for line in item['lines']]
+
+    def put(match, cell):
+        key = match[1].strip()
+        return (fill[key].replace('|', '\\|') if cell else fill[key]) if key in fill else match[0]
+
+    filled = {path: '\n'.join(PLACEHOLDER_KEY.sub(lambda m, cell=line.lstrip().startswith('|'): put(m, cell), line)
+                              for line in text.split('\n')) for path, text in texts.items()}
+    return filled, carried, kept
+
+
+def carried_section(kept):
+    """The "Notes carried over" section for the lines kept from a notes file, or '' when none has any content."""
+    groups = []
+    for title, line in kept:
+        if not groups or groups[-1][0] != title:
+            groups.append((title, []))
+        groups[-1][1].append(line)
+    out, fence = [], ''
+    for title, lines in groups:
+        while lines and not lines[0].strip():
+            lines.pop(0)
+        while lines and not lines[-1].strip():
+            lines.pop()
+        if not lines:
+            continue
+        out += ['', f'### {title}'] if title else ['']
+        for line in lines:
+            if fence or out[-1] or line.strip():  # one blank line at most between two lines, none cut from a code block
+                out.append(line)
+            if fence:
+                fence = '' if re.fullmatch(rf' {{0,3}}{re.escape(fence[0])}{{{len(fence)},}} *', line) else fence
+            else:
+                fence = opening_fence(line)
+    if not out:
+        return ''
+    return '\n'.join([NOTES_CARRY_HEADING, '', NOTES_CARRY_INTRO, *out, *([fence] if fence else [])]) + '\n'
+
+
+def add_carried_section(profile_text, section):
+    """profile_text with the carried-over section placed before the command inventory's stage marker (or at the end)."""
+    if not section:
+        return profile_text
+    head, marker, tail = profile_text.partition(STAGE_MARKER)
+    if not marker:
+        return profile_text.rstrip('\n') + '\n\n' + section
+    return head + section + '\n' + marker + tail
+
+
+def carry_into_profile(manifest, target, copied, modules, notes_text, dry_run):
+    """Carry a notes file into the profile (and enterprise policy) this install just wrote, and say what was done.
+
+    Values go into the placeholders their labels stand for; a line with no placeholder to go to stays in the profile,
+    verbatim, under "Notes carried over", because the profile is the file every agent reads first and shares the notes'
+    directory, so a link in the line still resolves. Returns the report lines."""
+    paths = [p for p in NOTES_CARRY_PATHS if p in copied]
+    texts = {p: effective(p, packaged_text(manifest, p), manifest, set(modules)) if dry_run else (target / p).read_text()
+             for p in paths}
+    filled, carried, kept = carry_notes(parse_notes(notes_text), texts)
+    if 'PROJECT_PROFILE.md' in filled:
+        filled['PROJECT_PROFILE.md'] = add_carried_section(filled['PROJECT_PROFILE.md'], carried_section(kept))
+    if not dry_run:
+        for path, text in filled.items():
+            (target / path).write_text(text)
+    shown = [line for _, line in kept if line.strip()]
+    report = [f"{'Would replace' if dry_run else 'Replaced'} the notes {NOTES_FILE} with the package's. "
+              f"{'Would carry' if dry_run else 'Carried'} {len(carried)} notes value(s) into {' and '.join(paths)}"
+              + (': ' + ', '.join(carried) if carried else '') + '.']
+    if shown:
+        report.append(f"{'Would keep' if dry_run else 'Kept'} {len(shown)} notes line(s) that match no field there, "
+                      f'verbatim under "{NOTES_CARRY_HEADING}" in PROJECT_PROFILE.md; move each into the field it belongs to:')
+        report += ['  ' + (line if len(line) <= 100 else line[:97] + '...') for line in shown[:20]]
+        if len(shown) > 20:
+            report.append(f'  ... and {len(shown) - 20} more')
+    lines = len(filled.get('PROJECT_PROFILE.md', '').splitlines())
+    if lines > LINE_LIMITS['PROJECT_PROFILE.md']:
+        report.append(f"PROJECT_PROFILE.md is {'now' if not dry_run else 'then'} {lines} lines, over the "
+                      f"{LINE_LIMITS['PROJECT_PROFILE.md']}-line budget scripts/verify.py enforces; trim the carried-over section.")
+    return report
+
+
+def notes_installed(target):
+    """The install record of a directory whose tier is notes, or None."""
+    record_path = target / GUIDANCE_FILE
+    record = load_json_file(record_path) if record_path.is_file() else {}
+    return record if (record.get('installed') or {}).get('tier') == NOTES_TIER else None
+
+
+def build_notes_record(manifest, tools, source, files):
+    return {
+        'version': manifest['version'],
+        'installed_from': source,
+        'installed': {'tier': NOTES_TIER, 'features': [], 'modules': [NOTES_MODULE], 'tools': tools},
+        'module_files': {NOTES_MODULE: sorted(files)},
+        'agents_blocks': {},
+        'guardrail_checks': [],
+        'files': [{'path': path, 'kind': 'notes' if path == NOTES_FILE else 'entry',
+                   'sha256': hashlib.sha256(text.encode()).hexdigest()} for path, text in files.items()],
+        'uninstalled': [e['path'] for e in manifest['files']],
+    }
+
+
+def select_tools(manifest, tools, previous):
+    unknown = [t for t in tools if t not in manifest.get('tools', {})]
+    if unknown:
+        sys.exit(f"Unknown tool(s): {', '.join(unknown)}; choose from {', '.join(manifest.get('tools', {}))}")
+    return sorted(set(tools) | set(previous.get('tools', []))) if tools or previous.get('tools') else sorted(manifest.get('tools', {}))
+
+
+def install_notes(manifest, target, force, tools, dry_run, prev_doc, previous):
+    """Install the notes tier: the notes file and its tool pointers, never over an existing file without --force."""
+    chosen = select_tools(manifest, tools, previous)
+    files = notes_files(manifest, chosen)
+    check_target_containment(target, [*files, GUIDANCE_FILE])
+    copied, refreshed, skipped = [], [], []
+    for path, text in files.items():
+        dest = target / path
+        if dest.exists() and not force:
+            skipped.append(path)
+            continue
+        if not dry_run:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(text)
+        copied.append(path)
+    record_dest = target / GUIDANCE_FILE
+    record_exists = record_dest.exists()
+    if not record_exists or force or previous.get('tier') != NOTES_TIER or chosen != sorted(previous.get('tools', [])):
+        source = prev_doc.get('installed_from') if (record_exists and not force) else None
+        if not dry_run:
+            record_dest.write_text(json.dumps(build_notes_record(manifest, chosen, source or source_identity(), files), indent=2) + '\n')
+        (copied if (not record_exists or force) else refreshed).append(GUIDANCE_FILE)
+    else:
+        skipped.append(GUIDANCE_FILE)
+
+    notes_path, pointer = target / NOTES_FILE, target / NOTES_POINTER[0]
+    advice = []
+    if NOTES_FILE in skipped and previous.get('tier') != NOTES_TIER and notes_path.read_text() != files[NOTES_FILE]:
+        advice.append(f'{NOTES_FILE} already exists and was not written; add the notes lines to it by hand, or use --force to replace it.')
+    if NOTES_POINTER[0] in files and NOTES_POINTER[0] in skipped and '@AGENTS.md' not in pointer.read_text(errors='replace'):
+        advice.append(f'{NOTES_POINTER[0]} exists without an @AGENTS.md import, so Claude Code will not load the notes; add that line to it.')
+    if dry_run:
+        print(f"Would install modules: {NOTES_MODULE} (tier {NOTES_TIER}); tools: {', '.join(chosen)}")
+        print(f'Would copy {len(copied)} files into {target}' + (':\n  ' + '\n  '.join(copied) if copied else '.'))
+        if refreshed:
+            print(f'Would refresh {len(refreshed)} existing files in place:\n  ' + '\n  '.join(refreshed))
+        if skipped:
+            print(f'Would skip {len(skipped)} unchanged existing files.')
+        print('\n'.join(advice + ['Nothing was written (--dry-run).']))
+        return
+    print(f"Installed modules: {NOTES_MODULE} (tier {NOTES_TIER}); tools: {', '.join(manifest['tools'][t]['name'] for t in chosen)}")
+    print(f'Copied {len(copied)} files into {target}.')
+    if refreshed:
+        print(f'Refreshed {len(refreshed)} existing files in place:\n  ' + '\n  '.join(refreshed))
+    if skipped:
+        print('Skipped existing files:\n  ' + '\n  '.join(skipped))
+    if advice:
+        print('\n'.join(advice))
+    left = len(PLACEHOLDER.findall(prose(notes_path.read_text()))) if notes_path.is_file() else 0
+    print((f'Next: fill the {left} placeholders in {NOTES_FILE} and delete the lines that do not apply. ' if left
+           else f'Next: the placeholders in {NOTES_FILE} are filled. ')
+          + f'To adopt the package later, run: python3 {root / "manage.py"} --install {target} --tier prototype (or a higher tier); '
+            'the values you wrote are carried into PROJECT_PROFILE.md.')
+
+
+def verify_notes(manifest, target, require=None):
+    """Structural check of a notes install, which has no scripts/verify.py. Returns the exit status."""
+    record = notes_installed(target)
+    installed = record.get('installed', {})
+    tools = set(installed.get('tools') or manifest.get('tools', {}))
+    errors = []
+    notes_path, pointer = target / NOTES_FILE, target / NOTES_POINTER[0]
+    if not notes_path.is_file():
+        errors.append(f'{NOTES_FILE} is missing; restore it or reinstall with manage.py --install --tier {NOTES_TIER}')
+    if for_tools(manifest, NOTES_POINTER[0], tools) and (not pointer.is_file() or '@AGENTS.md' not in pointer.read_text(errors='replace')):
+        errors.append(f'{NOTES_POINTER[0]} is missing or does not import @AGENTS.md, so Claude Code will not load the notes')
+    left = len(PLACEHOLDER.findall(prose(notes_path.read_text()))) if notes_path.is_file() else 0
+    if require and left:
+        errors.append(f'{left} placeholders remain in {NOTES_FILE}; fill them or delete the lines that do not apply')
+    if errors:
+        print('\n'.join(errors))
+        print(f'FAIL (notes install): {len(errors)} problem(s).')
+        return 1
+    print(f'PASS (notes install): {NOTES_FILE} and its tool pointers are present; the notes tier installs no verifier or registers.')
+    print(f'Placeholders: {left} remain in {NOTES_FILE}.')
+    return 0
 
 
 def add_profile_rows(profile, manifest, modules, write=True):
@@ -914,42 +1307,53 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
     if prev_legacy and not force:
         sys.exit(f'{target} has a legacy {LEGACY_MANIFEST} install; run --plan-upgrade {target} to migrate '
                  'and retire obsolete files (--force only overwrites matching files without removing legacy layout files)')
-    if not prev_legacy and not force and (target / GUIDANCE_FILE).is_file():
+    prev_tier = previous.get('tier')
+    # A notes install holds no package files, so there is nothing to mix with another checkout's: only its notes carry over.
+    from_notes = prev_tier == NOTES_TIER and not prev_legacy
+    if not prev_legacy and not force and not from_notes and (target / GUIDANCE_FILE).is_file():
         prev_commit = prev_doc.get('installed_from', {}).get('commit')
         cur_commit = source_identity().get('commit')
         if cur_commit not in (None, '', 'unknown') and prev_commit not in (None, '', 'unknown') and prev_commit != cur_commit:
             sys.exit(f'{target} was installed from {prev_commit[:12]}, but this checkout is {cur_commit[:12]}; '
                      f'run --plan-upgrade {target} first before adding modules or tools')
-    prev_tier = previous.get('tier')
     if (tier and prev_tier in manifest.get('tiers', {}) and tier in manifest['tiers']
             and set(manifest['tiers'][tier]) < set(manifest['tiers'][prev_tier])):
         sys.exit(f"{target} already has tier '{prev_tier}' installed; --install only adds modules "
                  f"and cannot downgrade to '{tier}' (higher-tier modules would remain installed)")
-    prev_modules = set(previous.get('modules', []))
+    if tier == NOTES_TIER and set(previous.get('modules', [])) - {NOTES_MODULE}:
+        sys.exit(f"{target} already has {f'tier {prev_tier!r}' if prev_tier else 'package modules'} installed; --install only adds "
+                 f"modules and cannot downgrade to '{tier}' (the package's rules and files would remain installed)")
+    if tier == NOTES_TIER or (from_notes and not (tier or everything)):
+        if features:
+            sys.exit(f"The {NOTES_TIER} tier takes no features; choose a package tier first "
+                     f"(--install {target} --tier prototype carries your notes into PROJECT_PROFILE.md)")
+        install_notes(manifest, target, force, tools, dry_run, prev_doc, previous)
+        return
+    prev_modules = set(previous.get('modules', [])) - {NOTES_MODULE}  # a package tier replaces the notes tier
     if prev_legacy:
         prev_modules = {m for old in prev_modules for m in V3_MODULE_MAP.get(old, ())} & set(manifest['modules'])
     if not (tier or everything or prev_modules):
         sys.exit(tier_choice(manifest, target))
     modules = sorted(set(resolve_modules(manifest, tier, list(features), everything)) | prev_modules)
     all_features = sorted((set(features) | {f for f in previous.get('features', []) if f in manifest['features']}))
-    unknown = [t for t in tools if t not in manifest.get('tools', {})]
-    if unknown:
-        sys.exit(f"Unknown tool(s): {', '.join(unknown)}; choose from {', '.join(manifest.get('tools', {}))}")
-    chosen = sorted(set(tools) | set(previous.get('tools', []))) if tools or previous.get('tools') else sorted(manifest.get('tools', {}))
+    chosen = select_tools(manifest, tools, previous)
     wanted_entries = [e for e in manifest['files'] if in_modules(e, modules) and for_tools(manifest, e['path'], chosen)]
     wanted = [e['path'] for e in wanted_entries]
     check_target_containment(target, [*wanted, 'README.md', GUIDANCE_FILE])
-    chosen_tier = tier or previous.get('tier')
+    chosen_tier = tier or (None if from_notes else previous.get('tier'))
     copied, refreshed, skipped = [], [], []
     agents_target = target / 'AGENTS.md'
     agents_text = None if force else read_agents(agents_target)
-    custom_agents = agents_text is not None and not any(agents_table_spans(agents_text))
     profile_target = target / 'PROJECT_PROFILE.md'
     profile_rows = []
+    # The notes file is replaced by the package's AGENTS.md only if its values have somewhere to go: a new profile.
+    notes_text = read_agents(agents_target) if from_notes else None
+    carry = notes_text is not None and 'PROJECT_PROFILE.md' in wanted and (force or not profile_target.exists())
+    custom_agents = agents_text is not None and not any(agents_table_spans(agents_text)) and not carry
 
     for path in wanted:
         dest = target / path
-        if not dest.exists() or force:
+        if not dest.exists() or force or (carry and path == 'AGENTS.md'):
             if not dry_run:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 raw = packaged_text(manifest, path)
@@ -986,6 +1390,13 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
         add_release_profile_section(profile_target, set(modules))
         profile_rows = add_profile_rows(profile_target, manifest, set(modules))
 
+    notes_report = []
+    if carry:
+        notes_report = carry_into_profile(manifest, target, copied, modules, notes_text, dry_run)
+    elif notes_text is not None:
+        notes_report = [f'Kept the notes {NOTES_FILE}: PROJECT_PROFILE.md already exists, so the notes were not carried into it. '
+                        f'Move their values into that profile by hand, then replace {NOTES_FILE} with the package\'s.']
+
     if not (target / 'README.md').exists():
         if not dry_run:
             (target / 'README.md').write_text(f'# {target.name}\n\nProject overview and usage.\n')
@@ -996,7 +1407,7 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
     meta_changed = (not record_exists or force or chosen_tier != previous.get('tier')
                     or modules != sorted(prev_modules) or chosen != sorted(previous.get('tools', [])))
     if meta_changed:
-        source = prev_doc.get('installed_from') if (record_exists and not force) else source_identity()
+        source = prev_doc.get('installed_from') if (record_exists and not force and not from_notes) else source_identity()
         tracked = prev_doc.get('agents_blocks')
         record = build_guidance_record(
             manifest, chosen_tier, all_features, modules, chosen, source or source_identity(),
@@ -1025,6 +1436,8 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
             print(f'Would refresh {len(refreshed)} existing files in place:\n  ' + '\n  '.join(refreshed))
         if skipped:
             print(f'Would skip {len(skipped)} unchanged existing files.')
+        if notes_report:
+            print('\n'.join(notes_report))
         if custom_agents:
             print('Would preserve project-managed AGENTS.md without installing the package rules or tables.')
         print('Nothing was written (--dry-run).')
@@ -1039,6 +1452,8 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
         print(f'Refreshed {len(refreshed)} existing files in place:\n  ' + '\n  '.join(refreshed))
     if skipped:
         print('Skipped existing files:\n  ' + '\n  '.join(skipped))
+    if notes_report:
+        print('\n'.join(notes_report))
     if custom_agents:
         print('Preserved project-managed AGENTS.md without installing the package rules or tables. '
               'To adopt them, merge the rules and generated blocks by hand, then run manage.py --sync DIR. '
@@ -1092,6 +1507,13 @@ def plan_upgrade(manifest, target, patch=None):
     if patch and Path(patch).resolve().is_relative_to(target):
         sys.exit('Write the patch outside the project, so planning changes nothing in it.')
     record, raw_modules, base_commit, is_v3, old_record_text = project_record(target, manifest)
+    if not is_v3 and (record.get('installed') or {}).get('tier') == NOTES_TIER:
+        print(f"{target} has the {NOTES_TIER} tier: its {NOTES_FILE} holds the project's own notes and the package keeps no file "
+              'of it up to date, so there is nothing to upgrade and nothing was written'
+              + (' (no patch either)' if patch else '') + '. To adopt the package, preview with: '
+              f'python3 {root / "manage.py"} --install {target} --tier prototype --dry-run (or a higher tier); '
+              'the values in the notes are carried into PROJECT_PROFILE.md.')
+        return
     if is_v3:
         modules = {m for old_m in raw_modules for m in V3_MODULE_MAP.get(old_m, ())} & set(manifest['modules'])
     else:
@@ -1324,8 +1746,19 @@ def check_upgrade(manifest, target, since='HEAD'):
     is_v3 = not raw_g and bool(raw_l)
     commit = record.get('installed_from', {}).get('commit')
     modules = set(record.get('installed', {}).get('modules') or v2_modules(record.get('modules') or manifest['modules']))
-    packaged = [e['path'] for e in record.get('files', []) if e['path'] in before_files
+    # A notes install's AGENTS.md is the project's own: no packaged text to compare it with, but every line must survive.
+    notes_before = (record.get('installed') or {}).get('tier') == NOTES_TIER
+    packaged = [e['path'] for e in record.get('files', []) if e['path'] in before_files and not notes_before
                 and (e.get('kind') not in FILLED_KINDS or e['path'] == 'AGENTS.md')]
+    if notes_before:
+        now_flat = ' '.join(now_docs.replace('\\|', '|').split())
+        lost = []
+        for item in parse_notes(shown(NOTES_FILE)):
+            pieces = [item['value'], *([item['env'][1]] if item.get('env') else [])] if item.get('key') else item['lines']
+            if any(piece.strip() and ' '.join(piece.split()) not in now_flat for piece in pieces):
+                lost.append(item.get('label') or item['lines'][0].strip()[:60])
+        if lost:
+            problems.append('Notes lines no longer in any document: ' + ', '.join(lost))
     flat = lambda text: ' '.join(text.split())
     hashes = {e['path']: e.get('sha256') for e in record.get('files', [])}
     unchecked = []
@@ -1459,6 +1892,24 @@ def check_modules(manifest, errors):
                 errors.append(f'{path}: adapter module {module!r} differs from its procedure {procedure} ({modules_of.get(procedure)!r})')
 
 
+def check_notes(manifest, errors):
+    """The notes tier stays a tier of its own and keeps one vocabulary with the profile it is carried into."""
+    if manifest.get('tiers', {}).get(NOTES_TIER) != [NOTES_MODULE] or NOTES_MODULE not in manifest.get('modules', {}):
+        errors.append(f'The manifest must declare the {NOTES_MODULE} module and a {NOTES_TIER} tier of just that module')
+    if any(e.get('module') == NOTES_MODULE for e in manifest['files']):
+        errors.append(f'The {NOTES_MODULE} module has no packaged files: manage.py generates them from the notes table')
+    known = {key for _, rows in NOTES_SECTIONS for key, *_ in rows} | set(NOTES_ENVIRONMENT_KEYS)
+    placed = ''.join((root / p).read_text() for p in NOTES_CARRY_PATHS if (root / p).is_file())
+    for key in sorted(known | set(NOTES_TIER_KEYS) | set(NOTES_PACKAGE_ONLY)):
+        if not re.search(r'\{\{' + re.escape(key) + r'[:}]', placed):
+            errors.append(f'The notes table names {key}, which no placeholder in {" or ".join(NOTES_CARRY_PATHS)} uses')
+    for key in NOTES_TIER_KEYS:
+        if key not in known:
+            errors.append(f'The {NOTES_TIER} tier lists {key}, which the notes table does not have')
+    if notes_template().count('{{') != len(NOTES_TIER_KEYS):
+        errors.append(f'The {NOTES_TIER} tier template must hold one placeholder for each of its {len(NOTES_TIER_KEYS)} lines')
+
+
 def check_adapters(manifest, errors, tools=None, template=False):
     expected = expected_adapters(manifest, errors, tools, template)
     for path in existing_adapters(manifest, tools, template) - expected.keys():
@@ -1534,6 +1985,7 @@ def run_template_checks(manifest, errors, require=None):
                     errors.append(f"{path} lacks the {rule['module']} guardrail that asks before you {rule['action']}")
 
     check_modules(manifest, errors)
+    check_notes(manifest, errors)
     listed = {e['path']: e for e in manifest['files']}
     team = active_roles(manifest, True)
     maintainer_agents = set(expected_agents(manifest, [], None, team)) if team else set()
@@ -1577,6 +2029,7 @@ def run_template_checks(manifest, errors, require=None):
 
 
 def main():
+    manifest = json.loads(manifest_path.read_text())
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--template', action='store_true', help='force template mode')
@@ -1584,8 +2037,9 @@ def main():
     parser.add_argument('--require', choices=['code', 'release'], help='fail if placeholders remain at this stage')
     parser.add_argument('--install', metavar='DIR', help='copy packaged files into a project directory')
     parser.add_argument('--force', action='store_true', help='with --install, overwrite existing files')
-    parser.add_argument('--tier', choices=['prototype', 'internal', 'production', 'enterprise'],
-                        help='with --install, install the core plus the modules this tier requires')
+    parser.add_argument('--tier', choices=list(manifest['tiers']),
+                        help=f'with --install, install the core plus the modules this tier requires '
+                             f'({NOTES_TIER}: only an AGENTS.md of project facts and its tool pointers)')
     parser.add_argument('--features', default='', help='with --install, comma-separated features: release-review, ui, ui-design, stack-go, stack-rust, embedded')
     parser.add_argument('--tools', default='', help='with --install, comma-separated tools: claude, codex, antigravity, copilot (default all)')
     parser.add_argument('--all', action='store_true', help='with --install, every module except enterprise, ui-design & embedded')
@@ -1603,11 +2057,12 @@ def main():
         proj = Path(args.project).resolve()
         verifier = proj / 'scripts' / 'verify.py'
         if not verifier.is_file():
+            if notes_installed(proj):  # the notes tier installs no verifier
+                sys.exit(verify_notes(manifest, proj, args.require))
             sys.exit(f'{proj} has no scripts/verify.py')
         cmd = [sys.executable, str(verifier)] + (['--require', args.require] if args.require else [])
         sys.exit(subprocess.run(cmd).returncode)
 
-    manifest = json.loads(manifest_path.read_text())
     template = args.template or (root / 'MAINTAINING.md').exists()
     errors = []
 

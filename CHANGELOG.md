@@ -4,6 +4,9 @@ User-facing release history for the Reusable Project Guidance template package. 
 
 ## Unreleased
 
+- **Notes tier:** `--install DIR --tier notes` writes one short `AGENTS.md` of project facts (commands, git policy, scope and open decisions) and the pointer a tool needs to load it, with none of the package's rules, verifier, hooks or registers. Installing a higher tier later carries the filled-in values into `PROJECT_PROFILE.md` and keeps any line it cannot place.
+- **Specialist team is optional:** the README no longer presents a specialist team as the recommended setup; add one for independent review, new builds, or work that splits into parallel ownership.
+
 ## 4.0.1 (2026-12-02)
 
 - **Specialist team compatibility:** supervisors follow installed delegation guidance and work directly on narrow tasks when a separate agent would not help. The installer preserves team-managed instructions, and sync starts tracking package tables after a manual merge. Reinstalls keep tracking those tables so the verifier catches deletions.

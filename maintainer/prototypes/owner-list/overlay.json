@@ -1,0 +1,5 @@
+{
+  "name": "owner-list",
+  "description": "Owner-list overlay: the agent ends a plan with three short lists in its reply for the owner to answer. No agent profiles.",
+  "agents_append": "AGENTS.append.md"
+}

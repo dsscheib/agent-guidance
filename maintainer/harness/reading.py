@@ -1,0 +1,476 @@
+#!/usr/bin/env python3
+"""Which documents each run opened, and how much of each, from the tool calls the CLIs recorded.
+
+Usage: reading.py OUT [--report REPORT.json] [--save ROWS.json] [--all-docs [--catalog-is-public]]
+
+OUT is a folder run.py wrote. For every run with a record of its tool calls, the documents are the four the package
+routes an agent to (PROJECT_PROFILE.md, DESIGN_DOC.md, README.md, docs/OPEN_WORK.md) and the three plan files of a plan
+workflow. The plan files are counted only where a session that did not write them had to read them (a handoff to another
+agent, or a workflow or run with a new session per step), and only from that session's first step on. A document counts
+as opened when a tool call read it: a file view, or a shell command that gives it to a program that prints files (cat,
+nl, sed -n, head and the like) or to a script. A search, a listing, an echo, a write and an edit do not count, whatever
+they quote. How much was read is the share of the
+document's lines the reads covered, against the document as the run found it (the fixture's base tree; a plan file as it
+stands at the end of the run), and "whole" means at least 95 percent.
+
+--report takes the JSON of study_report.py --json for the same folder and adds, per document, how many runs passed among
+those that opened it whole, opened it in part or to an unknown extent, and did not open it.
+
+The default output is counts under those seven fixed names, and nothing else of a fixture: it is safe on runs of a
+private task set. --all-docs instead lists every .md and .txt file of each run's base tree by name, one line per run, so
+it is refused on runs that name a catalog unless --catalog-is-public says the tasks may be named.
+
+Where the record comes from: Copilot's share file (step<k>-share.md), Claude Code's and Codex's stream output
+(step<k>.out), Antigravity's conversation log (step<k>-transcript.jsonl, kept since DOC-187). A run without one is left
+out and counted as such.
+
+Limits. This classifies recorded tool calls by their text; it does not see what reached the model, so it can count a
+read that did not happen and miss one that did. Opened is not used: a run that opened a document whole may still decide
+against it. A document reached through xargs or find -exec, or by a relative path from another folder, is missed. A
+script given a document's name counts as reading it, to an unknown extent. Only Codex's record says a file was missing;
+for the other tools a call counts whether or not it succeeded.
+Copilot's view reports how many non-blank lines it returned, which is compared with the document's non-blank lines.
+Claude Code's Read without a limit is taken as 2000 lines from its offset. The share is of lines, not of what matters in them.
+"""
+import argparse, collections, json, os, re, statistics, subprocess, sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import run  # noqa: E402
+
+DOCS = ['PROJECT_PROFILE.md', 'DESIGN_DOC.md', 'README.md', 'docs/OPEN_WORK.md']
+PLAN = [f'{run.WORKFLOW_DIR}/{name}' for name in ('SPEC.md', 'PLAN.md', 'TASKS.md')]
+WHOLE_SHARE = 0.95
+END = 10 ** 9
+WHOLE = (1, END)
+CLAUDE_READ_DEFAULT = 2000
+READ_PROGRAMS = {'cat', 'nl', 'bat', 'less', 'more', 'tac', 'head', 'tail', 'sed', 'awk'}  # print the files they are given
+WHOLE_PROGRAMS = {'cat', 'nl', 'bat', 'less', 'more', 'tac'}  # print all of each file
+NO_READ_PROGRAMS = {'rg', 'grep', 'egrep', 'fgrep', 'ag', 'wc', 'ls', 'find', 'test', '[', '[[', 'stat', 'file', 'diff', 'echo',
+                    'printf', 'touch', 'mkdir', 'rm', 'mv', 'cp', 'chmod', 'cd', 'export', 'sha256sum', 'md5sum', 'du', 'realpath',
+                    'apply_patch', 'patch', 'tee'}
+GIT_NO_READ = {'grep', 'status', 'diff', 'log', 'add', 'commit', 'ls-files', 'apply', 'mv', 'rm'}
+SHELLS = {'sh', 'bash', 'zsh', 'dash'}
+KEYWORDS = {'do', 'then', 'else', 'if', 'elif', 'while', 'until', 'time', '!', '{'}
+SED_RANGE = re.compile(r'(\d+)(?:,(\d+|\$))?p')
+MISSING = "['\"\u2018\u2019]?: No such file or directory"
+HEREDOC = re.compile(r"^(?P<line>[^\n]*<<-?\s*(?P<quote>['\"]?)(?P<tag>\w+)(?P=quote)[^\n]*)\n(?P<body>.*?)\n[ \t]*(?P=tag)[ \t]*$", re.MULTILINE | re.DOTALL)
+
+
+def names(doc, text, fixture=''):
+    """Whether text names the document: by its path from the project root, as ./path, by its full path in the fixture, or
+    by a pattern for every file, or every file of its kind, in its folder (agent-plan/*, *.md)."""
+    root = f'(?:\\./|{re.escape(str(fixture).rstrip("/"))}/)?' if fixture else r'(?:\./)?'
+    folder, _, name = doc.rpartition('/')
+    suffix = re.escape(Path(name).suffix)
+    every = re.escape(folder + '/' if folder else '') + r'\*(?:' + suffix + ')?'
+    return re.search(r'(?:^|[\s"\'=(`])' + root + '(?:' + re.escape(doc) + '|' + every + r')(?![\w.*-])', text) is not None
+
+
+def shell_commands(text):
+    """A shell line as commands, each a list of pipeline stages, each (words, redirects). Quotes and backslashes are
+    respected and removed, comments dropped; a redirect is (operator, target) with operator '<', '>' or '<<'."""
+    commands, stages, words, redirects = [], [], [], []
+    word, quoted, i, n = [], False, 0, len(text)
+
+    def end_word():
+        nonlocal word, quoted
+        if word or quoted:
+            words.append(''.join(word))
+        word, quoted = [], False
+
+    def end_stage():
+        nonlocal words, redirects
+        end_word()
+        if words or redirects:
+            stages.append((words, redirects))
+        words, redirects = [], []
+
+    def end_command():
+        nonlocal stages
+        end_stage()
+        if stages:
+            commands.append(stages)
+        stages = []
+
+    pending = None  # a redirect operator waiting for its target
+    while i < n:
+        c = text[i]
+        if c == '\\' and i + 1 < n:
+            word.append(text[i + 1]); i += 2; continue
+        if c == "'":
+            close = text.find("'", i + 1)
+            close = n if close < 0 else close
+            word.append(text[i + 1:close]); quoted = True; i = close + 1; continue
+        if c == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                if text[i] == '\\' and i + 1 < n:
+                    i += 1
+                word.append(text[i]); i += 1
+            quoted = True; i += 1; continue
+        if c == '#' and not word and not quoted:
+            while i < n and text[i] != '\n':
+                i += 1
+            continue
+        if c in ' \t':
+            had = bool(word or quoted)
+            if pending and had:
+                redirects.append((pending, ''.join(word))); word, quoted, pending = [], False, None
+            else:
+                end_word()
+            i += 1; continue
+        if c in '<>':
+            if word and ''.join(word).isdigit() and not quoted:
+                fd, word = ''.join(word), []  # 2> is not the output the agent reads
+            else:
+                fd = ''
+                end_word()
+            if c == '<':
+                op = '<<' if text.startswith('<<', i) else '<'
+                i += 3 if text.startswith('<<<', i) or text.startswith('<<-', i) else len(op)
+            else:
+                op = '>' if fd in ('', '1') else 'err'
+                i += 2 if text.startswith('>>', i) else 1
+            if c == '>' and text.startswith('&', i):
+                op = 'err'  # >&2, 2>&1: a copy of a stream, not a file
+                i += 1
+            pending = op
+            continue
+        if c in ';&|()\n':
+            if pending and (word or quoted):
+                redirects.append((pending, ''.join(word))); word, quoted = [], False
+            pending = None
+            if c == '|' and not text.startswith('||', i):
+                end_stage(); i += 1
+            else:
+                end_command(); i += 2 if text[i:i + 2] in ('&&', '||', ';;') else 1
+            continue
+        word.append(c); i += 1
+    if pending and (word or quoted):
+        redirects.append((pending, ''.join(word))); word, quoted = [], False
+    end_command()
+    return commands
+
+
+def program(words):
+    """(program, arguments) of a stage's words, past shell keywords and VAR=value settings."""
+    for k, word in enumerate(words):
+        if word not in KEYWORDS and not re.fullmatch(r'\w+=.*', word):
+            return word.rsplit('/', 1)[-1], words[k + 1:]
+    return '', []
+
+
+def reads_nothing(name, args):
+    """Whether the program names files without printing them: a search, a listing, an echo, a file operation."""
+    if name == 'git':
+        rest = [a for k, a in enumerate(args) if not a.startswith('-') and not (k and args[k - 1] in ('-C', '-c'))]
+        return bool(rest) and rest[0] in GIT_NO_READ
+    return name in NO_READ_PROGRAMS
+
+
+def line_range(name, args):
+    """The lines head or sed -n print of their input, or None when that cannot be told."""
+    if name == 'head':
+        for k, arg in enumerate(args):
+            count = re.fullmatch(r'-(?:n)?(\d+)', arg) or (arg in ('-n', '--lines') and k + 1 < len(args) and re.fullmatch(r'(\d+)', args[k + 1]))
+            if count:
+                return (1, int(count.group(1)))
+        return (1, 10) if not any(a.startswith('-') for a in args) else None
+    if name == 'sed' and '-n' in args:
+        ranges = [SED_RANGE.fullmatch(a) for a in args if not a.startswith('-')]
+        ranges = [r for r in ranges if r]
+        if len(ranges) == 1:
+            return (int(ranges[0].group(1)), END if ranges[0].group(2) == '$' else int(ranges[0].group(2) or ranges[0].group(1)))
+    return None
+
+
+def command_reads(command, docs, fixture=''):
+    """(document, range) for each document a shell command reads; range is (first, last) in lines, or None when the
+    command reads it to an extent this cannot tell. The command is split as a shell would: quoted text, comments and what
+    follows a pipe are not taken for commands. What counts is the program a document is given to, as an argument or as
+    its input. One that prints files (cat, nl, sed, head and the like) reads it: whole when its output is not piped on,
+    the range head or sed -n names when one of them is the program or the only thing after it, otherwise to an unknown
+    extent. A search, a listing, an echo, a file operation, a patch and a command whose output goes to a file read
+    nothing. Any other program (a script, an interpreter) may read what it is given, or what the text fed to it names, to
+    an unknown extent."""
+    out = []
+    for text in HEREDOC.finditer(command):
+        # Text fed to a program. A script may read what it names; text that cat prints or a patch applies reads nothing.
+        fed = [(stage, stages[-1]) for stages in shell_commands(text.group('line')) for stage in stages if any(op == '<<' for op, _ in stage[1])]
+        name, args = program(fed[-1][0][0]) if fed else ('', [])
+        to_file = any(op == '>' for stage, last in fed for op, _ in stage[1] + last[1])
+        if name and not to_file and name not in READ_PROGRAMS and not reads_nothing(name, args):
+            out += [(d, None) for d in docs if names(d, text.group('body'), fixture)]
+    commands = shell_commands(HEREDOC.sub(lambda m: m.group('line'), command))
+    for index, stages in enumerate(commands):
+        words, redirects = stages[0]
+        name, args = program(words)
+        if name in SHELLS and any(re.fullmatch(r'-\w*c', a) for a in args):
+            script = [a for k, a in enumerate(args) if k and re.fullmatch(r'-\w*c', args[k - 1])]
+            out += command_reads(script[0], docs, fixture) if script else []
+            continue
+        if name == 'for' and len(args) > 2 and args[1] == 'in':
+            # for f in A B; do cat "$f"; done reads A and B if a program that reads is given the variable later in the command
+            found = [d for d in docs if names(d, ' '.join(args[2:]), fixture)]
+            uses = [program(s[0][0]) for s in commands[index + 1:] if any(re.search(r'\$\{?' + re.escape(args[0]) + r'\b', w) for w in s[0][0])]
+            if found and any(n and not reads_nothing(n, a) for n, a in uses):
+                out += [(d, None) for d in found]
+            continue
+        given = ' '.join(args + [target for op, target in redirects if op == '<'])
+        found = [d for d in docs if names(d, given, fixture)]
+        to_file = any(op == '>' for op, _ in stages[-1][1])
+        if not found or to_file or reads_nothing(name, args) or (name == 'sed' and any(re.fullmatch(r'-\w*i\w*|--in-place.*', a) for a in args)):
+            continue
+        after = [program(s[0]) for s in stages[1:]]
+        if name not in READ_PROGRAMS:
+            extent = None
+        elif name in ('head', 'sed') and not after:
+            extent = line_range(name, args)
+            extent = None if extent and name == 'sed' and len(found) > 1 else extent  # sed numbers the files as one
+        elif name in WHOLE_PROGRAMS and not after:
+            extent = WHOLE
+        elif name in WHOLE_PROGRAMS and len(after) == 1 and len(found) == 1:
+            extent = line_range(*after[0])  # cat A | head -40; nl A | sed -n 1,40p
+        else:
+            extent = None
+        out += [(d, extent) for d in found]
+    return out
+
+
+def copilot_reads(share, docs, fixture=''):
+    """Reads in a Copilot share file: its view tool, and the commands of its shell tool."""
+    out = []
+    for section in share.split('\n---\n'):
+        tool = re.search(r'^### `([a-z_]+)`', section, re.MULTILINE)
+        if not tool:
+            continue
+        head = section[tool.end():].split('<details>', 1)[0]
+        given = '\n'.join(re.findall(r'(?m)^`(.+)`\s*$', head))
+        if tool.group(1) == 'view':
+            shown = re.search(r'<summary>(\d+) lines</summary>', section)
+            lines = re.search(r'\(lines (\d+)-(\d+)\)', head) or re.search(r'"view_range":\s*\[\s*(\d+),\s*(-?\d+)', section)
+            if lines:
+                extent = (int(lines.group(1)), END if int(lines.group(2)) < 0 else int(lines.group(2)))
+            else:
+                extent = ('shown', int(shown.group(1))) if shown else None
+            out += [(d, extent) for d in docs if names(d, given, fixture)]
+        elif tool.group(1) in ('bash', 'powershell'):
+            out += command_reads(given.removeprefix('$ '), docs, fixture)
+    return out
+
+
+def claude_reads(out_text, docs, fixture=''):
+    """Reads in Claude Code's stream output: the Read tool, and Bash commands."""
+    out = []
+    for event in run.json_lines(out_text):
+        message = event.get('message') if isinstance(event, dict) else None
+        content = message.get('content') if isinstance(message, dict) else None
+        for item in content if isinstance(content, list) else []:
+            if not isinstance(item, dict) or item.get('type') != 'tool_use' or not isinstance(item.get('input'), dict):
+                continue
+            args = item['input']
+            if item.get('name') == 'Read' and args.get('file_path'):
+                first = int(args.get('offset') or 1)
+                last = first + int(args.get('limit') or CLAUDE_READ_DEFAULT) - 1
+                out += [(d, (first, last)) for d in docs if names(d, str(args['file_path']), fixture)]
+            elif item.get('name') == 'Bash' and args.get('command'):
+                out += command_reads(str(args['command']), docs, fixture)
+    return out
+
+
+def codex_reads(out_text, docs, fixture=''):
+    """Reads in Codex's stream output: every command it ran. A document the command's output reports as missing was not
+    read; a command still running when the record ends has no output to tell, and counts."""
+    events = [e for e in run.json_lines(out_text) if isinstance(e, dict) and isinstance(e.get('item'), dict)
+              and e['item'].get('type') == 'command_execution' and isinstance(e['item'].get('command'), str)]
+    finished = {e['item'].get('id') for e in events if e.get('type') == 'item.completed'}
+    out = []
+    for event in events:
+        item = event['item']
+        if event.get('type') == 'item.started' and item.get('id') in finished:
+            continue  # its end is recorded too, with what it printed
+        said = item.get('aggregated_output') if isinstance(item.get('aggregated_output'), str) else ''
+        out += [(d, extent) for d, extent in command_reads(item['command'], docs, fixture)
+                if not (item.get('exit_code') and re.search(re.escape(d) + MISSING, said))]
+    return out
+
+
+def agy_reads(transcript, docs, fixture=''):
+    """Reads in an Antigravity conversation log: read_file and view_file calls, and run_command commands."""
+    out = []
+    for row in run.json_lines(transcript):
+        if not isinstance(row, dict) or row.get('type') != 'PLANNER_RESPONSE':
+            continue
+        for call in row.get('tool_calls') or []:
+            args = call.get('args') if isinstance(call, dict) else None
+            if not isinstance(args, dict):
+                continue
+            if call.get('name') in ('read_file', 'view_file'):
+                path = str(args.get('Path') or args.get('AbsolutePath') or '').strip('"\' ')  # the log can leave a quote on it
+                first, last = args.get('StartLine'), args.get('EndLine')
+                extent = (int(first or 1), int(last) if last else END) if first or last else None
+                out += [(d, extent) for d in docs if names(d, path, fixture)]
+            elif call.get('name') == 'run_command' and args.get('CommandLine'):
+                out += command_reads(str(args['CommandLine']), docs, fixture)
+    return out
+
+
+READERS = {'copilot': ('step{k}-share.md', copilot_reads), 'claude': ('step{k}.out', claude_reads),
+           'codex': ('step{k}.out', codex_reads), 'agy': ('step{k}-transcript.jsonl', agy_reads)}
+
+
+def coverage(extents, total, nonblank):
+    """The share of a document's lines its reads covered, or None when no read's extent is known."""
+    if not total:
+        return None
+    covered, shown, known = set(), 0.0, False
+    for extent in extents:
+        if extent is None:
+            continue
+        known = True
+        if extent[0] == 'shown':
+            shown = max(shown, min(extent[1], nonblank) / nonblank if nonblank else 1.0)
+        else:
+            covered |= set(range(max(1, extent[0]), min(extent[1], total) + 1))
+    return max(shown, len(covered) / total) if known else None
+
+
+def document_lines(fixture, tree, doc):
+    """The document's lines as the run found it: from the base tree, or for a plan file, which the run wrote, from the fixture."""
+    if tree:
+        shown = subprocess.run(['git', '-C', str(fixture), 'show', f'{tree}:{doc}'], capture_output=True, text=True, errors='replace')
+        if shown.returncode == 0:
+            return shown.stdout.splitlines()
+        if doc not in PLAN:
+            return []
+    text = run.safe_read_text(fixture, doc) if fixture and os.path.isdir(fixture) else None
+    return (text or '').splitlines()
+
+
+def tree_documents(fixture, tree):
+    """Every .md and .txt file of the base tree but the instruction files a CLI loads itself."""
+    listed = subprocess.run(['git', '-C', str(fixture), 'ls-tree', '-r', '--name-only', str(tree)], capture_output=True, text=True)
+    return [p for p in listed.stdout.splitlines() if p.lower().endswith(('.md', '.txt')) and p not in ('AGENTS.md', 'CLAUDE.md')]
+
+
+def run_rows(out, all_docs=False):
+    """One row per run: its arm, scenario, CLI, whether its tool calls were recorded, and per document whether it exists,
+    its length, whether it was opened (and in the first step), and the share read."""
+    rows = []
+    for path in sorted(Path(out).glob('logs/*/*/evidence.json')):
+        ev = json.loads(path.read_text())
+        logdir, fixture = path.parent, ev.get('fixture') or ''
+        cli = run.cli_name(ev.get('agent_cli') or ev.get('agent') or '')
+        docs = list(dict.fromkeys((tree_documents(fixture, ev.get('base_tree')) if all_docs else DOCS) + PLAN))
+        handoff = ev.get('handoff') if isinstance(ev.get('handoff'), dict) else None
+        handed = bool(handoff) or ev.get('workflow') == 'plan-tasks' or bool(ev.get('fresh_turns'))
+        reader_from = (handoff or {}).get('started_at_step') or 2  # the first step of a session that did not write the plan
+        in_tree = set(tree_documents(fixture, ev.get('base_tree'))) if ev.get('base_tree') else set()
+        name, reader = READERS.get(cli, ('', None))
+        steps = sorted(int(m.group(1)) for p in logdir.glob('step*.out') if (m := re.fullmatch(r'step(\d+)\.out', p.name)))
+        by_step = {}
+        for k in steps:
+            text = run.safe_read_text(logdir, name.format(k=k)) if reader else None
+            if text is not None:
+                by_step[k] = reader(text, docs, fixture)
+        first = by_step.get(steps[0], []) if steps else []
+        found = {}
+        for doc in docs:
+            lines = document_lines(fixture, ev.get('base_tree'), doc)
+            written_here = doc in PLAN and doc not in in_tree  # a plan file the run wrote: only a later session's reads count
+            # A resumed session's record repeats its earlier steps, which is harmless in a union of what was read.
+            extents = [extent for k in by_step if not written_here or k >= reader_from for d, extent in by_step[k] if d == doc]
+            found[doc] = {'exists': bool(lines), 'lines': len(lines), 'opened': bool(extents), 'first_step': any(d == doc for d, _ in first),
+                          'coverage': coverage(extents, len(lines), sum(1 for line in lines if line.strip())) if extents else None}
+        rows.append({'arm': logdir.parent.name, 'scenario': ev.get('scenario'), 'run': ev.get('run'), 'cli': cli,
+                     'recorded': bool(by_step), 'catalog': bool(ev.get('catalog')), 'workflow': ev.get('workflow'),
+                     'handed': handed, 'docs': found})
+    return rows
+
+
+def groups(rows, doc):
+    """The recorded runs where the document exists, split into opened whole, opened in part, opened to an unknown extent, not opened."""
+    there = [r for r in rows if r['recorded'] and r['docs'].get(doc, {}).get('exists') and (doc not in PLAN or r['handed'])]
+    opened = [r for r in there if r['docs'][doc]['opened']]
+    whole = [r for r in opened if (r['docs'][doc]['coverage'] or 0) >= WHOLE_SHARE]
+    unknown = [r for r in opened if r['docs'][doc]['coverage'] is None]
+    part = [r for r in opened if r not in whole and r not in unknown]
+    return {'exists': there, 'whole': whole, 'part': part, 'unknown': unknown, 'closed': [r for r in there if not r['docs'][doc]['opened']]}
+
+
+def passed(rows):
+    known = [r for r in rows if r.get('ok') is not None]
+    return f"{sum(1 for r in known if r['ok'])}/{len(known)}"
+
+
+def table(rows, with_pass):
+    """The counts as text: per document, a line per arm and a line for all arms."""
+    arms = collections.OrderedDict()
+    for row in rows:
+        arms.setdefault(row['arm'], []).append(row)
+    out = []
+    unrecorded = collections.Counter(r['arm'] for r in rows if not r['recorded'])
+    out.append(f"{len(rows)} runs, {len(rows) - sum(unrecorded.values())} with a record of their tool calls"
+               + (': none for ' + ', '.join(f'{n} of {arm}' for arm, n in unrecorded.items()) if unrecorded else ''))
+    for doc in DOCS + PLAN:
+        if not groups(rows, doc)['exists']:
+            continue
+        out.append(f'\n{doc}: runs where it exists | opened whole, in part, to an unknown extent | not opened | median lines'
+                   + (' | passed of: whole, part or unknown, not opened' if with_pass else ''))
+        for arm, of_arm in [*arms.items(), ('all arms', rows)]:
+            g = groups(of_arm, doc)
+            if not g['exists']:
+                continue
+            line = (f"  {arm:28} {of_arm[0]['cli'] if arm != 'all arms' else '':8} {len(g['exists']):4} | {len(g['whole']):4} {len(g['part']):4} "
+                    f"{len(g['unknown']):4} | {len(g['closed']):4} | {statistics.median(r['docs'][doc]['lines'] for r in g['exists']):5.0f}")
+            if with_pass:
+                line += f" | {passed(g['whole']):>7} {passed(g['part'] + g['unknown']):>7} {passed(g['closed']):>7}"
+            out.append(line)
+    return '\n'.join(out)
+
+
+def grid(rows):
+    """--all-docs: a line per run and a column per document. W whole, a number the percent read, ? opened to an unknown
+    extent, - not opened, blank where the run has no such file."""
+    docs = list(collections.OrderedDict((d, None) for r in rows for d in r['docs']))
+    out = ['Documents (lines at most): ' + '; '.join(f"{i + 1} {d} ({max((r['docs'].get(d, {}).get('lines', 0) for r in rows), default=0)})"
+                                                     for i, d in enumerate(docs))]
+    out.append(f"{'run':40} " + ' '.join(f'{i + 1:>3}' for i in range(len(docs))))
+    for r in rows:
+        cells = []
+        for d in docs:
+            x = r['docs'].get(d) or {'exists': False}
+            cells.append('' if not x['exists'] else 'n/a' if not r['recorded'] else '-' if not x['opened'] else '?' if x['coverage'] is None
+                         else 'W' if x['coverage'] >= WHOLE_SHARE else str(round(100 * x['coverage'])))
+        out.append(f"{(r['arm'] + ' ' + str(r['scenario']) + ' r' + str(r['run']))[:40]:40} " + ' '.join(f'{c:>3}' for c in cells))
+    return '\n'.join(out)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    ap.add_argument('out', help='a folder run.py wrote')
+    ap.add_argument('--report', help='JSON of study_report.py --json for the same folder: adds pass counts')
+    ap.add_argument('--save', help='write the rows as JSON to this file')
+    ap.add_argument('--all-docs', action='store_true', help="list every .md and .txt file of each run's base tree by name")
+    ap.add_argument('--catalog-is-public', action='store_true', help='with --all-docs: the tasks of these runs may be named')
+    args = ap.parse_args(argv)
+    out = Path(args.out).expanduser()
+    if not sorted(out.glob('logs/*/*/evidence.json')):
+        raise SystemExit(f'No finished runs under {out}/logs')
+    rows = run_rows(out, args.all_docs)
+    if args.all_docs and any(r['catalog'] for r in rows) and not args.catalog_is_public:
+        raise SystemExit('--all-docs prints file names of the tasks, and these runs name a catalog: add --catalog-is-public '
+                         'only if its tasks may be named')
+    if args.report:
+        batches = json.loads(Path(args.report).expanduser().read_text()).get('batches') or [{}]
+        ok = {(r.get('arm'), r.get('scenario'), r.get('run')): r.get('ok') for b in batches for r in b.get('rows') or []}
+        for row in rows:
+            row['ok'] = ok.get((row['arm'], row['scenario'], row['run']))
+    if args.save:
+        Path(args.save).expanduser().write_text(json.dumps(rows, indent=1))
+    print(grid(rows) if args.all_docs else table(rows, bool(args.report)))
+
+
+if __name__ == '__main__':
+    main()
