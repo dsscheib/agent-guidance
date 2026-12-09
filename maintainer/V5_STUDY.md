@@ -1,4 +1,7 @@
-# Version 5 study: good results from coding agents on a credit budget
+# December 2026 study: good results from coding agents on a credit budget
+
+This study was run to decide what a version 5 of the package should contain. The package needed little change, and
+what changed ships as 4.1; the file name and the change record keep the working name "Version 5 study".
 
 Draft of 2026-12-09. Independent reviews found faults that this version addresses (DOC-190 to DOC-198). Figures cite the
 entry of the change record in [MAINTAINING.md](../MAINTAINING.md) (`DOC-n`) that records the batch; the real project's
