@@ -23,11 +23,11 @@ not counted as a difference. Treat this as a starting point to try, not a rule.
    reference solution in front of it, told not to hand over code or design. Reviewers judged that what it leaked
    changed no result. Off Copilot, where up to three replies were allowed, 357 of its 626 corrections were raised
    unasked. There the planner called its plan settled after the first reply in 151 of 180 conversations, and a reviewer
-   judged 149 of those plans sufficient; where the reader spoke again, in 20 of them, it mattered in 2. So one reply is
-   worth trying first. On Copilot, in Luna's arm, the reader had a median of 486 words of the agent's in front of it,
-   and a reply, where it had something to say, a median of about 110. Copilot's runs also changed
-   the tool and the follow-up wording, so they do not show what a limit of one reply would have done on Codex. What a
-   person's reply is worth was not measured.
+   judged 149 of those plans sufficient. The reader spoke again in 20 of the 151 cases and made a material correction
+   in two. So one reply is worth trying first. On Copilot, in Luna's arm, the reader had a median of 486 words of the
+   agent's in front of it, and a reply, where it had something to say, a median of about 110. Copilot's runs also
+   changed the tool and the follow-up wording, so they do not show what a limit of one reply would have done on Codex.
+   What a person's reply is worth was not measured.
 4. **Do not count on the agent's questions or its closing message to carry it.** For Luna on Codex, answers to the
    plan's own questions added nothing (18 of 30 with and without them). For Haiku they did (14 to 22, against 20 with
    no plan at all). On Copilot, a reader who saw only Luna's closing message and was told to add nothing beyond it gave

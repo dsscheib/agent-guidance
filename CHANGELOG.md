@@ -7,6 +7,7 @@ User-facing release history for the Reusable Project Guidance template package. 
 - **Notes tier:** `--install DIR --tier notes` writes one short `AGENTS.md` of project facts (commands, git policy, scope and open decisions) and the pointer a tool needs to load it, with none of the package's rules, verifier, hooks or registers. Installing a higher tier later carries the filled-in values into `PROJECT_PROFILE.md` and keeps any line it cannot place.
 - **Specialist team is optional:** the README no longer presents a specialist team as the recommended setup; add one for independent review, new builds, or work that splits into parallel ownership.
 - **Working with an agent:** [docs/WORKING_WITH_AGENTS.md](docs/WORKING_WITH_AGENTS.md) is a one-page habit for the engineer who writes the request, with a starting model per tool, drawn from the December 2026 study. It stays in this repository and is not installed into projects.
+- **React Native + Expo stack profile:** `--features stack-react-native` adds `profiles/MOBILE_REACT_NATIVE_EXPO.md`, a mobile app profile a project adopts in `PROJECT_PROFILE.md`. Like `embedded`, it is not part of `--all`.
 
 ## 4.0.1 (2026-12-02)
 
