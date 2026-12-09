@@ -13,13 +13,12 @@ not counted as a difference. Treat this as a starting point to try, not a rule.
    on Codex, Terra at low effort passed every such change, as Sol did. For a new build from a short request, with no
    planning exchange, start with Sol. That rests on three new-build tasks, too few to rank models.
 2. **With Luna on Codex or Copilot, or Fusion Standard on Copilot, ask for a written plan, read it, and reply with
-   whatever you notice.** These are the setups where a gain showed. Luna, the cheapest GPT model, went from 14 of 30 to
-   28 on Codex with up to three replies, and from 18 to 27 on Copilot with exactly one. Fusion Standard went from 24 to
-   28 with one, in a setup that also changed which models it routed to; a reviewer put its three added passes on new
-   builds on corrections the reader raised unasked, and the one on existing code on routing. On Copilot both then
-   passed 4 of 6 new builds, as many as Sol alone. Where the other models wrote their own plan, no gain showed: Terra
-   went from 26 to 28 and Haiku from 20 to 22, inside the margin, and Sol stayed at 28 at about twice the builder's
-   cost.
+   whatever you notice.** Luna, the cheapest GPT model, went from 14 of 30 to 28 on Codex with up to three replies, and
+   from 18 to 27 on Copilot with exactly one. Fusion Standard went from 24 to 28 with one, in a setup that also changed
+   which models it routed to; a reviewer put its three added passes on new builds on corrections the reader raised
+   unasked, and the one on existing code on routing. On Copilot both then passed 4 of 6 new builds, as many as Sol
+   alone. Where the other models wrote their own plan, no gain showed: Terra went from 26 to 28 and Haiku from 20 to
+   22, inside the margin, and Sol stayed at 28 at about twice the builder's cost.
 3. **Know what that reply was.** The reader saw the plan files and could raise anything. It was a model with the
    reference solution in front of it, told not to hand over code or design. Reviewers judged that what it leaked
    changed no result. Off Copilot, where up to three replies were allowed, 357 of its 626 corrections were raised
@@ -52,12 +51,11 @@ arm (planning, building, review), and not a model that plays the owner unless th
 | Tool | Changes to existing code | New builds | What the runs showed |
 |---|---|---|---|
 | Codex | Terra, low effort | Sol, medium effort, from a short request. Or Luna, low effort, with the plan and your reply | Sol 28 at 23.9. Terra 26 at 7.0, every change passed. Luna with the plan and up to three replies 28 at 4.6, or 14.7 with a model writing the replies, with 5 of 6 new builds against Sol's 4 of 6. Two stages of the same three new builds pooled: Sol 9 of 12, Terra 3 of 12 |
-| Copilot CLI | Terra, low effort. Or Luna, low effort, with the plan and your reply | Sol, medium effort, from a short request. Or Luna or Fusion Standard with the plan and your reply | Sol 28 at 22.2. Terra 25 at 9.9. Luna with the plan and one reply 27 at 3.7, or 7.1 with a model writing the reply, and 18 alone. Fusion Standard with the plan and one reply 28 at 14.6, or 18.1 with a model writing the reply, both at a routed rate discounted to 0.70 of the pinned one until the end of 2026. New builds: 4 of 6 for Sol and for each of the two plan arms, 1 of 6 for Terra |
+| Copilot CLI | Terra, low effort. Or Luna, low effort, with the plan and your reply | Sol, medium effort, from a short request. Or Luna or Fusion Standard with the plan and your reply | Sol 28 at 22.2. Terra 25 at 9.9. Luna with the plan and one reply 27 at 3.7, or 7.1 with a model writing the reply, and 18 alone. Fusion Standard with the plan and one reply 28 at 14.6, or 18.1 with a model writing the reply, with the Fusion builder billed at 0.70 of the pinned rate until the end of 2026. New builds: 4 of 6 for Sol and for each of the two plan arms, 1 of 6 for Terra |
 | Claude Code | Opus, medium effort | Opus, medium effort | Opus ran once per task: 12 of 12 changes and 2 of 3 new builds, at 69.8. Sonnet 23 at 21.7 and Haiku at low effort 20 at 3.2; neither passed every change |
 | Antigravity | Neon, medium effort | Neon, medium effort | Neon 30 of 30. Its cost could not be read there; on three Copilot runs, all changes to existing code, it cost 3.7 times what Sol did |
 
-A person's reply costs no credits, and the person's time is not priced here. Luna without the plan and the reply
-passed 14 of 30 on Codex and 18 on Copilot, so it is not a model to use alone.
+A person's reply costs no credits, and the person's time is not priced here.
 
 Going above Sol: these runs do not show that it pays, or which model to pick. Neon's 30 on Antigravity and Sol's 28 on
 Codex are inside the margin, on different tools. Opus ran 15 times, too few for the four-run rule. Sol failed only on
