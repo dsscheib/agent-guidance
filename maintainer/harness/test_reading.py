@@ -159,10 +159,37 @@ class CommandReads(unittest.TestCase):
         self.assertEqual(reads('cat README.md | grep -e . DESIGN_DOC.md'), [])
         self.assertEqual(reads('cat README.md | grep -c total'), [])
 
-    def test_a_code_fence_in_a_copilot_record_is_not_a_command(self):
-        # the output block under a shell call opens and closes with a line of backquotes
+    def test_a_copilot_command_is_what_was_run_not_what_it_printed(self):
+        # Regression: the line of backquotes that opens the output block was read as a command; a line in backquotes
+        # inside the output was read as a command; and a command of several lines, which the share file puts in a
+        # fenced block of its own, was not read at all.
         text = share(bash('cat docs/OPEN_WORK.md'))
         self.assertEqual(reading.copilot_reads(text, ALL, FX), [('docs/OPEN_WORK.md', WHOLE)])
+        printed = '\n<sub>9s</sub>\n\n### `bash`\n\n**Say**\n\n`$ printf x`\n\n```\n`cat README.md`\n```\n'
+        self.assertEqual(reading.copilot_reads(share(printed), ALL, FX), [])
+        several = "\n<sub>9s</sub>\n\n### `bash`\n\n**Look**\n\n```\n$ head -1 README.md\ncat DESIGN_DOC.md\n```\n\n```\n`cat docs/OPEN_WORK.md`\n```\n"
+        self.assertEqual(reading.copilot_reads(share(several), ALL, FX), [('README.md', (1, 1)), ('DESIGN_DOC.md', WHOLE)])
+        folded = "\n<sub>9s</sub>\n\n### `bash`\n\n**Look**\n\n```\n$ python3 - <<'PY'\nprint(open('README.md').read())\nPY\n```\n\n<details>\n<summary>9 lines</summary>\n\n```\ntext\n```\n</details>\n"
+        self.assertEqual(reading.copilot_reads(share(folded), ALL, FX), [('README.md', None)])
+
+    def test_pipe_continuations_groups_and_option_tables_of_the_eighth_review(self):
+        # Regression: |& and a line end after a pipe cut the pipe short (whole read for one line shown); braces after a
+        # pipe gave a range; more -V and sed -z kept an exact extent; an i inside a sed expression was taken for
+        # in-place editing; two input redirects both counted; a pattern piped to head gave its one tracked match a range.
+        self.assertEqual(reads('cat README.md |& head -1'), [('README.md', (1, 1))])
+        self.assertEqual(reads('cat README.md |\n head -1'), [('README.md', (1, 1))])
+        self.assertEqual(reads('cat README.md \\\n  | head -5'), [('README.md', (1, 5))])
+        self.assertEqual(reads('cat README.md | { head -1; }'), [('README.md', None)])
+        self.assertEqual(reads('more -V README.md'), [('README.md', None)])
+        self.assertEqual(reads("sed -zn '1p' README.md"), [('README.md', None)])
+        self.assertEqual(reads('sed -eisample README.md'), [('README.md', None)])
+        self.assertEqual(reads('sed -n -i 2p README.md'), [])
+        self.assertEqual(reads('cat < README.md < DESIGN_DOC.md'), [('DESIGN_DOC.md', WHOLE)])
+        self.assertEqual(reads('cat docs/*.md | head -1'), [('docs/OPEN_WORK.md', None)])
+        self.assertEqual(reads('cat README.md | grep -e . -'), [('README.md', None)])
+        self.assertEqual(reads('cat README.md | grep -eLean'), [('README.md', None)])
+        self.assertEqual(reads('(head -1) < README.md'), [('README.md', None)])
+        self.assertEqual(reads("sh -c 'head -1 \"$1\"' sh README.md"), [('README.md', None)])
 
     def test_a_document_given_as_input_is_read(self):
         # Regression: cat <FILE earned no read.

@@ -1,6 +1,6 @@
 # Version 5 study: good results from coding agents on a credit budget
 
-Draft of 2026-12-08. Independent reviews found faults that this version addresses (DOC-190 to DOC-195). Figures cite the
+Draft of 2026-12-08. Independent reviews found faults that this version addresses (DOC-190 to DOC-196). Figures cite the
 entry of the change record in [MAINTAINING.md](../MAINTAINING.md) (`DOC-n`) that records the batch; the real project's
 scorecard and inputs are kept with its runs, outside the repository.
 
@@ -98,7 +98,7 @@ Six terms the findings use, with the detail under "What was tested":
    least 95 percent of its lines) in 988 of 992 and a plan handed to a fresh session in 195 of 195. The count classifies
    the text of tool calls, so it can err both ways. Where two runs of one task differed in
    whether they opened a short document, opening it showed no advantage. Long reference files on the real project were
-   mostly left unopened (DOC-189 to DOC-195).
+   mostly left unopened (DOC-189 to DOC-196).
 
 Findings 2 and 7 do not measure the same thing, and we do not average them. On the task sets, with a plan and a
 stand-in owner's replies, the cheapest GPT model passed as often as Sol (28 of 30 each; Neon passed all 30). The real
@@ -366,10 +366,12 @@ does not. "Whole" means the recorded reads covered at least 95 percent of the do
 the whole run, so the count does not say what was opened before the first edit. The counter classifies the text of each
 call, so it can count a read that did not happen and miss one that did. Two details: Copilot's file view reports how
 many non-blank lines it returned, which is what gets compared there, and only Codex's record shows when a file was
-missing. Six reviews found commands the counter classed wrongly. With the first three fixed, the class of a document
-changed in 12 of the 1,112 runs; the three later repairs changed none. A whole read or a line range is now given only
-for a short list of command shapes with options the counter knows, outside any subshell or group, and any other
-command that hands a document to a program that may print it counts as a read of unknown extent (DOC-189 to DOC-195).
+missing. Seven reviews found commands the counter classed wrongly, and the last found that Copilot commands of
+several lines had not been read at all (94 of about 8,600 shell calls in the two Copilot batches counted here). With
+the first three reviews' faults fixed, the class of a document changed in 12 of the 1,112 runs; the four later repairs
+changed none. A whole read or a line range is now given only for a short list of command shapes with options the
+counter knows, outside any subshell or group, and any other command that hands a document to a program that may print
+it counts as a read of unknown extent (DOC-189 to DOC-196).
 
 On the harder task set, six batches on Codex, Copilot and Claude Code, 1,112 runs with a record (the 60 Antigravity
 runs kept none):
