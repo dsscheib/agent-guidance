@@ -39,6 +39,12 @@ For a new project:
    python3 scripts/verify.py --require code
    ```
 
+   **Installed `--tier notes`?** It has no profile and no verifier, so skip steps 3 and 4: fill the placeholders in its `AGENTS.md` (delete the lines that do not apply), then check it from this checkout:
+
+   ```sh
+   python3 manage.py --project /path/to/project --require code
+   ```
+
 4. **Verify changes before handoff:**
 
    ```sh

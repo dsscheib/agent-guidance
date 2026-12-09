@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tier-aware install, verifier, selective-skill, agent-team interop, and upgrade tests (v4.0)."""
 from pathlib import Path
-import ast, json, os, re, runpy, shutil, subprocess, sys, tempfile, tomllib
+import ast, contextlib, io, json, os, re, runpy, shlex, shutil, subprocess, sys, tempfile, tomllib
 
 root = Path(__file__).resolve().parent.parent
 manifest = json.loads((root / 'PACKAGE_MANIFEST.json').read_text())
@@ -848,6 +848,17 @@ def case_tools_and_default_and_broken(tmp):
     expect('enterprise' not in mods_all and 'ui-design' not in mods_all and 'embedded' not in mods_all
            and 'release-review' in mods_all and 'ui' in mods_all,
            f'--all modules unexpected: {sorted(mods_all)}')
+    # The opt-in stack profile and the notes module stay out of --all, and the help and the chooser say so from one list.
+    opt_in = ('notes', 'enterprise', 'ui-design', 'embedded', 'stack-react-native')
+    expect(not set(opt_in) & mods_all, f'--all must leave out {sorted(set(opt_in) & mods_all)}')
+    expect(manage_names()['NOT_IN_V2'] == opt_in, 'the --all exclusion list changed; update this test with its help text')
+    wide = subprocess.run([sys.executable, '-B', str(root / 'manage.py'), '--help'], capture_output=True, text=True,
+                          env={**os.environ, 'COLUMNS': '1000'})  # so that argparse does not wrap a name at its hyphen
+    helped = re.search(r'--all with --install, every module except (.*?) --dry-run', ' '.join(wide.stdout.split()))
+    chosen = re.search(r'The 2\.x set \(every module except (.*?)\): --all', ' '.join((r.stdout + r.stderr).split()))
+    for where, found in (('--all help', helped), ('the tier chooser', chosen)):
+        expect(found and found[1].replace(' & ', ', ').split(', ') == list(opt_in),
+               f'{where} must name exactly what --all leaves out, {", ".join(opt_in)}: {found and found[1]}')
 
     claude_only = tmp / 'claude-only'
     claude_only.mkdir()
@@ -2080,6 +2091,155 @@ def case_notes_upgrade_conflicts(tmp):
     expect('- Retention days: 90' in carried, 'a label the project made up must be kept')
 
 
+NOTES_OWN = '''
+## Our rule
+
+Always run `make lint` before a commit.
+
+#### Details
+
+Applies to every branch.
+
+## Open questions
+
+- Custom version: {{CUSTOM_VERSION}}
+- Owner and decision authority: {{OWNER}}
+
+## Nothing yet
+'''
+NOTES_OWN_CARRIED = '''## Notes carried over from the notes tier
+
+Lines of the former notes file that match no field of this profile. Move each into the field it belongs to, or delete it.
+
+### Our rule
+Always run `make lint` before a commit.
+
+### Details
+Applies to every branch.
+
+### Open questions
+- Custom version: {{CUSTOM_VERSION}}
+- Owner and decision authority: {{OWNER}}
+
+### Nothing yet
+
+<!-- stage: release -->
+'''
+
+
+def case_notes_upgrade_keeps_project_lines(tmp):
+    """Only the lines the notes tier wrote itself are dropped on the way to a package tier; a project's own headings and
+    fields stay, even a field whose value looks like a placeholder, and --check-upgrade tests them against the old file."""
+    target = tmp / 'notes-own-lines'
+    target.mkdir()
+    install(target, '--tier', 'notes')
+    fill_notes(target, {'PROJECT_NAME_AND_PURPOSE': 'Ledger'}, NOTES_OWN)
+    init_git(target, 'notes')
+    out = install(target, '--tier', 'prototype').stdout
+    profile = (target / 'PROJECT_PROFILE.md').read_text()
+    expect(NOTES_OWN_CARRIED in profile, 'the notes upgrade dropped or reshaped a heading or field the project wrote:\n' + profile)
+    expect('Kept 5 notes line(s)' in out and '  - Custom version: {{CUSTOM_VERSION}}' in out and '  ### Nothing yet' in out
+           and 'Carried 1 notes value(s) into PROJECT_PROFILE.md: Purpose and users.' in out,
+           'the notes upgrade must report every line it kept, headings included: ' + out)
+    chk = run_manage(root, '--check-upgrade', str(target), '--since', 'HEAD')
+    expect(chk.returncode == 0 and 'nothing lost' in chk.stdout, '--check-upgrade must accept the upgrade: ' + chk.stdout + chk.stderr)
+    # The check reads the old file itself: losing any one of the project's lines is reported, whatever the installer made of it.
+    for gone, name in (('### Our rule\n', '## Our rule'), ('Always run `make lint` before a commit.\n', 'Always run'),
+                       ('### Details\n', '#### Details'), ('Applies to every branch.\n', 'Applies to every'),
+                       ('### Open questions\n', '## Open questions'), ('- Custom version: {{CUSTOM_VERSION}}\n', 'Custom version'),
+                       ('- Owner and decision authority: {{OWNER}}\n', 'Owner and decision authority'), ('### Nothing yet\n', '## Nothing yet')):
+        (target / 'PROJECT_PROFILE.md').write_text(profile.replace(gone, '', 1))
+        bad = run_manage(root, '--check-upgrade', str(target), '--since', 'HEAD')
+        expect(bad.returncode != 0 and 'Notes lines no longer in any document: ' in bad.stdout and name in bad.stdout,
+               f'--check-upgrade missed the lost line {gone.strip()!r}: ' + bad.stdout)
+    (target / 'PROJECT_PROFILE.md').write_text(profile)
+    # What is scaffolding is exactly what the tier writes: the template's lines and the format's headings, nothing more.
+    names = manage_names()
+    template = {line.strip() for line in names['notes_template']().splitlines() if line.strip()}
+    headings = {'# Project notes', '## Project', '## Commands', '## Git and review', '## Deployment and operations',
+                '## Tickets and roles', '## Other notes'}
+    expect(names['notes_scaffolding']() == template | headings | {NOTES_INTRO},
+           'the notes scaffolding must be the template lines, the format\'s headings and the intro: ' + str(names['notes_scaffolding']()))
+    for text in ('- Custom version: {{CUSTOM_VERSION}}\n', '- Tests: {{OTHER}}\n', '## Our rule\n', '### Commands\n', '- Tests:\n'):
+        expect(len(names['parse_notes'](text)) == 1, f'parse_notes must keep {text.strip()!r} as the project\'s own line')
+
+
+def case_notes_upgrade_interrupted(tmp):
+    """The filled-in notes stay in AGENTS.md until the profile that now holds them is written, so a failed upgrade loses
+    nothing and can be run again."""
+    target = tmp / 'notes-interrupted'
+    target.mkdir()
+    install(target, '--tier', 'notes')
+    fill_notes(target, {'PROJECT_NAME_AND_PURPOSE': 'Ledger: a small invoicing tool'}, '- Deploy window: Fridays only\n')
+    (target / 'docs').write_text('a file of the project\'s, where the package needs a directory\n')
+    notes = (target / 'AGENTS.md').read_bytes()
+    r = run_manage(root, '--install', str(target), '--tier', 'prototype')
+    expect(r.returncode != 0 and (target / 'AGENTS.md').read_bytes() == notes,
+           'an upgrade that failed must leave the filled-in notes in AGENTS.md: ' + r.stdout + r.stderr[-300:])
+    expect(not (target / 'PROJECT_PROFILE.md').exists() and json.loads((target / '.guidance.json').read_text())['installed']['tier'] == 'notes',
+           'a failed notes upgrade must still look like a notes install, so that running it again carries the notes')
+    (target / 'docs').unlink()
+    r = install(target, '--tier', 'prototype')
+    profile = (target / 'PROJECT_PROFILE.md').read_text()
+    expect('| Name, purpose and primary users | Ledger: a small invoicing tool |' in profile and '- Deploy window: Fridays only' in profile
+           and 'Rules for all agents' in (target / 'AGENTS.md').read_text() and 'Carried 1 notes value(s)' in r.stdout,
+           'running the notes upgrade again must carry the notes into the profile:\n' + r.stdout + profile)
+    # A failure after the profile is written, inside the carrying itself, still leaves the notes where they were.
+    late = tmp / 'notes-interrupted-late'
+    late.mkdir()
+    install(late, '--tier', 'notes')
+    fill_notes(late, {'PROJECT_NAME_AND_PURPOSE': 'Ledger'})
+    notes = (late / 'AGENTS.md').read_bytes()
+    fresh = runpy.run_path(str(root / 'manage.py'))
+
+    def boom(*args):
+        raise OSError('disk full')
+    fresh['install'].__globals__['carry_into_profile'] = boom
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            fresh['install'](manifest, late, False, 'prototype')
+    except OSError:
+        pass
+    else:
+        expect(False, 'the simulated failure while carrying the notes did not stop the install')
+    expect((late / 'AGENTS.md').read_bytes() == notes, 'a failure while carrying the notes replaced the notes AGENTS.md')
+
+
+def case_notes_upgrade_keeps_project_agents(tmp):
+    """An AGENTS.md the notes install skipped is the project's, not the notes tier's: an upgrade keeps it."""
+    target = tmp / 'notes-own-agents'
+    target.mkdir()
+    own = '# Our rules\nBe kind.\n'
+    (target / 'AGENTS.md').write_text(own)
+    r = install(target, '--tier', 'notes', '--tools', 'codex')
+    expect('AGENTS.md already exists and was not written' in r.stdout and 'the values you wrote are carried' not in r.stdout,
+           'the notes install must say it left AGENTS.md alone, and not promise to carry it later: ' + r.stdout)
+
+    def created():
+        return {f['path']: f.get('created') for f in json.loads((target / '.guidance.json').read_text())['files']}
+    expect(created() == {'AGENTS.md': False}, 'the notes record must say the notes tier did not create AGENTS.md: ' + str(created()))
+    install(target, '--tier', 'notes', '--tools', 'claude')  # a tool added later rewrites the record, which must keep the answer
+    expect(created() == {'AGENTS.md': False, 'CLAUDE.md': True}, 'adding a tool changed who created which file: ' + str(created()))
+    upgraded = install(target, '--tier', 'internal')
+    expect((target / 'AGENTS.md').read_text() == own and 'Replaced the notes' not in upgraded.stdout
+           and 'Preserved project-managed AGENTS.md' in upgraded.stdout and 'Be kind.' not in (target / 'PROJECT_PROFILE.md').read_text(),
+           'the upgrade took over a project\'s own AGENTS.md: ' + upgraded.stdout)
+    expect(json.loads((target / '.guidance.json').read_text())['installed']['tier'] == 'internal', 'the upgrade did not record the new tier')
+    # The file the notes tier did write is still replaced, and --force still replaces a project's own file, carrying its lines.
+    fresh = tmp / 'notes-own-agents-created'
+    fresh.mkdir()
+    install(fresh, '--tier', 'notes')
+    expect(all(f.get('created') for f in json.loads((fresh / '.guidance.json').read_text())['files']),
+           'a notes install into an empty directory must record both files as created')
+    forced = tmp / 'notes-own-agents-forced'
+    forced.mkdir()
+    (forced / 'AGENTS.md').write_text(own)
+    install(forced, '--tier', 'notes')
+    r = install(forced, '--tier', 'internal', '--force')
+    expect('Rules for all agents' in (forced / 'AGENTS.md').read_text() and 'Be kind.' in (forced / 'PROJECT_PROFILE.md').read_text(),
+           '--force over a project\'s own AGENTS.md must still carry its lines into the profile: ' + r.stdout)
+
+
 def case_notes_parse_round_trip():
     """The labels map back to profile keys through the same table the renderer prints them from."""
     names = manage_names()
@@ -2128,6 +2288,33 @@ def case_notes_checks(tmp):
            '--project must check a notes install structurally: ' + proj.stdout + proj.stderr)
     req = run_manage(root, '--project', str(target), '--require', 'code')
     expect(req.returncode != 0 and '9 placeholders remain in AGENTS.md' in req.stdout, '--require must fail on unfilled notes: ' + req.stdout)
+    # The recorded tier decides how a directory is checked: a verifier the project brought is not the notes tier's.
+    brought = tmp / 'notes-own-verifier'
+    brought.mkdir()
+    install(brought, '--tier', 'notes')
+    (brought / 'scripts').mkdir()
+    (brought / 'scripts' / 'verify.py').write_text('raise SystemExit(0)\n')
+    for extra in (('--require', 'code'), ('--require', 'release')):
+        own = run_manage(root, '--project', str(brought), *extra)
+        expect(own.returncode != 0 and '9 placeholders remain in AGENTS.md' in own.stdout and 'FAIL (notes install)' in own.stdout,
+               f"--project {' '.join(extra)} must check a notes install even where the project has its own scripts/verify.py: "
+               + own.stdout + own.stderr)
+    proto = tmp / 'notes-checks-prototype'
+    proto.mkdir()
+    install(proto, '--tier', 'prototype')
+    expect(run_manage(root, '--project', str(proto)).returncode == 0 and run_manage(root, '--project', str(proto), '--require', 'code').returncode != 0,
+           '--project on a package install must still run its scripts/verify.py')
+    # The README quick start gives the notes tier the command that works from this checkout, and it does.
+    quick = re.search(r'`(python3 manage\.py --project /path/to/project --require code)`|^\s+(python3 manage\.py --project /path/to/project --require code)$',
+                      (root / 'README.md').read_text(), re.M)
+    expect(quick, 'the README quick start must tell the notes tier how to check its AGENTS.md: python3 manage.py --project DIR --require code')
+    if quick:
+        args = shlex.split((quick[1] or quick[2]).replace('/path/to/project', str(brought)))[2:]
+        unfilled = run_manage(root, *args)
+        expect(unfilled.returncode != 0 and 'placeholders remain in AGENTS.md' in unfilled.stdout,
+               'the README\'s notes command must fail on unfilled notes: ' + unfilled.stdout + unfilled.stderr)
+        fill_notes(brought, {key: f'set {key.lower()}' for _, _, key in NOTES_LINES})
+        expect(run_manage(root, *args).returncode == 0, 'the README\'s notes command must pass on filled notes')
     fill_notes(target, {key: f'set {key.lower()}' for _, _, key in NOTES_LINES})
     expect(run_manage(root, '--project', str(target), '--require', 'code').returncode == 0, '--require code must pass once the notes are filled')
     init_git(target, 'notes')
@@ -2303,6 +2490,9 @@ def main():
             case_notes_tier_reinstall,
             case_notes_to_package_upgrade,
             case_notes_upgrade_conflicts,
+            case_notes_upgrade_keeps_project_lines,
+            case_notes_upgrade_interrupted,
+            case_notes_upgrade_keeps_project_agents,
             case_notes_downgrade_refused,
             case_notes_checks,
         ):
