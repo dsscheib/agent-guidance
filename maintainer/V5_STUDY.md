@@ -1,6 +1,6 @@
 # Version 5 study: good results from coding agents on a credit budget
 
-Draft of 2026-12-08. Two independent reviews found faults that this version addresses (DOC-190). Figures cite the
+Draft of 2026-12-08. Independent reviews found faults that this version addresses (DOC-190, DOC-191). Figures cite the
 entry of the change record in [MAINTAINING.md](../MAINTAINING.md) (`DOC-n`) that records the batch; the real project's
 scorecard and inputs are kept with its runs, outside the repository.
 
@@ -12,10 +12,14 @@ results for less, and does anything in how the work is set up (guidance files, p
 difference?
 
 We tested this in December 2026 with 1,840 scored runs across four command-line agents (Codex, Claude Code,
-Antigravity, Copilot), on two private task sets written by a model that was not under test and frozen before use (412
-runs on the first, 1,428 on the second), and then with 31 builds on one real project,
+Antigravity, Copilot), on two private task sets written by a model that was not under test (412 runs on the first,
+1,428 on the second), and then with 31 builds on one real project,
 [cosmic-swipe](https://github.com/dsscheib/cosmic-swipe), with its owner planning and trying by hand the 27 builds that
 passed an automatic replay.
+
+Each set was pinned by hash before any run on a short request. That is not the whole chronology: runs on fully
+specified requests had already been used to show the tasks could be solved, and reviewers later corrected some checks
+of the harder set with saved runs in hand. The scores in this report use the corrected checks.
 
 The opening picture is the owner's experience and the reason for the study, not something it measured.
 
@@ -24,7 +28,8 @@ Six terms the findings use, with the detail under "What was tested":
 - **The task sets.** The first has 12 tasks, the second, harder one 15: twelve changes to existing projects and three
   new builds. Unless a line says otherwise, a figure "of 30" is one setup run twice on the fifteen harder tasks.
 - **A pass.** Every check of the task that gates held. Most look at the finished project; some look at what the agent
-  did or reported during the run. A few checks are reported without gating, and three were waived after review.
+  did or reported during the run. A few checks are reported without gating. After review, three checks of the harder
+  set were waived, and two of the first set on fully specified requests.
 - **The four-run rule.** A difference of fewer than four runs of thirty is not called a difference. The rule was fixed
   before the harder set ran.
 - **Sol, Terra, Luna.** OpenAI's GPT-6 models from most to least expensive. Haiku is the cheapest Claude model and
@@ -49,25 +54,27 @@ Six terms the findings use, with the detail under "What was tested":
    about a fifth of Sol's (4.6 against 23.9); with the stand-in model's credits counted they were 14.7, about three
    fifths. A person's reply costs no credits, and a person's time is not priced in this study. A reviewer who read the
    conversations put the gain mostly on what the stand-in corrected unasked (DOC-165, DOC-166). The cheapest Claude
-   model showed no gain the four-run rule can see: Haiku 20 alone, 22 with the conversation.
+   model showed no gain the four-run rule can see: Haiku 20 alone, 22 with the conversation. All 30 of those Haiku runs
+   passed the checks of the first request; the eight failures came on follow-up requests in the same session (DOC-166).
 3. **Copilot's metered credits gave a similar picture.** Sol 28 of 30 at 22.2 credits per pass; Luna with the plan and
    exactly one reply 27, at 3.7 for the builder and 7.1 with a model writing the reply; Luna alone 18 (DOC-168).
-4. **Buying structure did not pay in the setups we tried.** Sol planning for Luna passed 16 to 18 of 30 where nobody
-   read the plan or a stand-in only answered its questions, and 26 where a stand-in read the plan and replied, at 19.1
-   to 24.4 credits per pass (22.2 for the 26, or 33.4 with the stand-in's credits). Luna planning for itself passed 18
-   and 28 in the matching setups, at 4.6 to 6.4 (4.6 for the 28, or 14.7 with the stand-in). Sol alone passed 28 at
-   23.9. A Sol reviewer after Terra gave 27 passes against Terra's 26, at 25.2 credits per pass against 7.0. Sol
-   delegating to Terra passed 30 against Sol's own 28, at 49.6 against 23.9. Each is one setup (DOC-160, DOC-161,
-   DOC-164, DOC-165).
+4. **Buying structure did not pay in the setups we tried.** Sol planning for Luna passed 16 of 30 with no reply to the
+   plan, 17 and 18 where a stand-in answered only the plan's questions, and 26 where a stand-in read the plan files and
+   could raise anything, at 19.1 to 24.4 credits per pass (22.2 for the 26, or 33.4 with the stand-in's credits). Luna
+   planning for itself passed 18, 18 and 28 in the matching setups, at 4.6 to 6.4 (4.6 for the 28, or 14.7 with the
+   stand-in). Sol alone passed 28 at 23.9. A Sol reviewer after Terra gave 27 passes against Terra's 26, at 25.2 credits
+   per pass against 7.0. Sol delegating to Terra passed 30 against Sol's own 28, at 49.6 against 23.9. Each is one setup
+   (DOC-160, DOC-161, DOC-164, DOC-165).
 5. **We saw no effect of the guidance package on pass rates on these tasks.** With no guidance file, a short notes file
    and the full package, Terra passed 25, 24 and 26 of 30 and Haiku 22, 22 and 20, from short requests on the fifteen
    tasks. The largest gap is two passes, inside the four-run rule (DOC-160, DOC-164).
 6. **A question from the agent did not mean the open points were covered.** On the two tasks of the first set that held
-   an open decision, a reviewer classed 14 of 70 final replies, over both prompt variants, as asking the owner; 16
-   reported the point without asking, 10 recorded it only in a file and 30 did not mention it (DOC-152). When told to
-   plan first, agents did put questions: Haiku's plan held one in 30 of 30 runs, Luna's in 17 and Sol's in 20 (DOC-161).
-   Yet in the planning arms a reviewer read, first plans guessed or left out 9 to 27 of every 100 points the checks
-   depended on (DOC-166, DOC-169).
+   an open decision, a reviewer sorted the 70 final replies, from both prompt variants: 14 asked the owner, 16 reported
+   the point without asking, 10 recorded it only in a file and 30 did not mention it (DOC-152). The 70 include runs
+   where the request already settled the point, so this is not a rate of asking when an answer was needed. When told to
+   plan first, agents did put questions: Haiku's plan held one in 30 of 30 runs, Luna's in 17 and Sol's in 20
+   (DOC-161). Yet in the planning arms a reviewer read, first plans guessed or left out 9 to 27 of every 100 points the
+   checks depended on (DOC-166, DOC-169).
 7. **On a real project the automatic judge was not enough.** The judge passed 27 of 31 builds; 9 of those 27 worked when
    the owner tried them. On the first task the plan named the action the owner meant and the short request did not: four
    of the six plan builds worked by hand and none of the four short-request builds. On the second task the plan carried
@@ -85,7 +92,7 @@ Six terms the findings use, with the detail under "What was tested":
    least 95 percent of its lines) in 988 of 992 and a plan handed to a fresh session in 195 of 195. The count classifies
    the text of tool calls, so it can err both ways. Where two runs of one task differed in
    whether they opened a short document, opening it showed no advantage. Long reference files on the real project were
-   mostly left unopened (DOC-189, DOC-190).
+   mostly left unopened (DOC-189 to DOC-191).
 
 Findings 2 and 7 do not measure the same thing, and we do not average them. On the task sets, with a plan and a
 stand-in owner's replies, the cheapest GPT model passed as often as Sol (28 of 30 each; Neon passed all 30). The real
@@ -96,12 +103,12 @@ shows what happened to those builds, not what planning does.
 
 **Tasks.** Two private sets, each written by a Codex session on a model that was not an arm (Astra), from a brief naming
 task classes only, with hidden checks, a reference solution and seeded faults per task, and frozen by hash before any
-run on a short prompt. The first (12 tasks) could not separate the arms: 348 of 412 runs passed (DOC-150, DOC-152,
-DOC-153). The second, harder set has 15 tasks: 12 changes to three mid-sized projects and 3 new builds. An independent
-reviewer on a third vendor's tool reviewed its checks three times. Those corrections were made with saved runs in
-hand; the corrected set was then frozen and every saved run scored again (DOC-156, DOC-157, DOC-160). One check stays
-disputed: the reviewer judged it unfair on short requests, and without it the two leading Copilot arms would each read
-29 of 30 (DOC-169).
+run on a short prompt. On the first (12 tasks) nearly every arm got the code right, which is why a harder set was
+written; 348 of its 412 runs passed overall (DOC-150, DOC-152, DOC-153). The second, harder set has 15 tasks: 12 changes
+to three mid-sized projects and 3 new builds. An independent reviewer on a third vendor's tool reviewed its checks three
+times. Those corrections were made with saved runs in hand; the corrected set was then frozen and every saved run scored
+again (DOC-156, DOC-157, DOC-160). One check stays disputed: the reviewer judged it unfair on short requests, and
+without it the two leading Copilot arms would each read 29 of 30 (DOC-169).
 
 **Arms.** An arm is a model, an effort level, a tool, and optionally a workflow: a plan first, a stand-in owner
 answering (a second model session that plays the person who asked for the work), a planner handing off to a cheaper
@@ -177,9 +184,11 @@ a pass or fail in the reviewer's judgment, and Luna's passes on new builds rest 
 given without knowing the solution (DOC-166). Of 626 corrections, 357 were raised unasked, 219 answered a question and
 50 came from knowing the solution. The reviewer's own scoring changed two single verdicts; three further scorings
 here reproduced the arm totals. The stand-in wrote 119 to 160 words a run where Sol played it and 465 where Opus did
-(the Haiku arm). After the first reply the planner called
-its plan settled in most runs, and it was right to in 149 of 151; later replies mattered in 2 of 20 cases. So in this
-stage one reply was nearly always enough, and the Copilot batch below then allowed exactly one.
+(the Haiku arm). In 151 of the 180 conversations the planner
+called its plan settled after the first reply, and the reviewer judged 149 of those plans sufficient. In 20 of the 151
+the stand-in spoke again, and what it said mattered in 2. That is why the Copilot batch below allowed exactly one
+reply. That batch also changed the tool and the wording of the follow-up, so it does not show what a one-reply limit
+would have done in this stage.
 
 Answers to the agent's own questions did nothing for Luna (18 with and without them). They took Haiku from 14 to 22,
 against 20 with no plan step at all. Ten later Haiku runs under wording changed after seeing failures,
@@ -195,7 +204,7 @@ DOC-164, DOC-165).
 
 | Setup | Passes | Credits per pass | Against |
 |---|---|---|---|
-| Sol plans, Luna builds a session per task, nobody answers | 16 | 21.4 | Luna planning for itself, nobody answers: 18 at 4.6 |
+| Sol plans, Luna builds with a fresh session per item of its task list, nobody answers | 16 | 21.4 | Luna planning for itself, nobody answers: 18 at 4.6 |
 | The same, a stand-in answers the plan's questions | 17 | 24.4 (27.0) | Luna planning for itself, answered: 18 at 6.4 (8.7) |
 | Sol plans, Luna builds in one session, one round of answers | 18 | 19.1 (20.9) | The same Luna arm: 18 at 6.4 (8.7). Sol alone: 28 at 23.9 |
 | Sol plans, Terra builds in one session, one round of answers | 24 | 21.7 (23.1) | Terra alone: 26 at 7.0 |
@@ -275,8 +284,10 @@ Three smaller results from the same review:
   failed where Luna with no plan step passed both.
 - With the lists and no reply, 2 of 30 runs left the requested build out, waiting for an answer.
 
-In the full-read batch the agent's words put before the stand-in, plan files and message together, were a median of
-486, and a reply, where the stand-in had something to say, about 110. What that reading costs a person is not measured.
+In the full-read batch the agent's words put before the stand-in were a median of 486: for each run, the words of its
+closing message plus those of the plan files shown, then the median over the runs. The answer sheet and the reference
+material the stand-in also had are not in that figure. A reply, where the stand-in had something to say, had a median
+of about 110 words. What that reading costs a person is not measured.
 
 ## The real project: cosmic-swipe
 
@@ -342,8 +353,8 @@ does not. "Whole" means the recorded reads covered at least 95 percent of the do
 the whole run, so the count does not say what was opened before the first edit. The counter classifies the text of each
 call, so it can count a read that did not happen and miss one that did. Two details: Copilot's file view reports how
 many non-blank lines it returned, which is what gets compared there, and only Codex's record shows when a file was
-missing. Two reviews found commands the counter classed wrongly; with those fixed, the class of a document changed in
-8 of the 1,112 runs (DOC-189, DOC-190).
+missing. Three reviews found commands the counter classed wrongly; with those fixed, the class of a document changed
+in 12 of the 1,112 runs (DOC-189 to DOC-191).
 
 On the harder task set, six batches on Codex, Copilot and Claude Code, 1,112 runs with a record (the 60 Antigravity
 runs kept none):
@@ -352,13 +363,13 @@ runs kept none):
 |---|---|---|---|---|
 | Project profile (median 71 lines; the root file says to read it first) | 992 | 988 | 3 | 1 |
 | Plan files handed to a session that did not write them (three files, medians of 10 to 22 lines) | 195 | 195 | 0 | 0 |
-| Design document (median 7 lines on these tasks) | 1,112 | 897 | 75 | 140 |
+| Design document (median 7 lines on these tasks) | 1,112 | 894 | 78 | 140 |
 | README (median 5 lines) | 1,088 | 949 | 42 | 97 |
-| Open-work register (median 7 lines) | 992 | 807 | 47 | 138 |
+| Open-work register (median 7 lines) | 992 | 806 | 48 | 138 |
 
 We found no sign that skipping a short document cost a pass. In the three batches we scored again for this (660 runs
-with a record), runs that left the design document unopened passed 92 of 101 times and runs that opened it whole 343 of
-517. With the task held fixed that gap is not visible. For the design document there were 37 cases where the two runs
+with a record), runs that left the design document unopened passed 92 of 101 times and runs that opened it whole 341 of
+515. With the task held fixed that gap is not visible. For the design document there were 37 cases where the two runs
 of one task on one arm differed in whether they opened it: both passed in 28, both failed in 3, only the reader passed
 in 3 and only the other run in 3. Over the three short documents there were 109 such task, arm and document
 comparisons (one pair of runs can count for more than one document): 90 ended the same way, only the reader passed in
@@ -390,15 +401,17 @@ rates is not measured.
    Sol did. Over the whole task mix it cost under a third of Sol's projected credits per pass on Codex (7.0 against
    23.9) and under half of the metered ones on Copilot (9.9 against 22.2, for 25 passes against 28). On new builds Sol
    passed 9 of 12 runs and Terra 3 of 12: two stages of the same three tasks, too few to rank models in general.
-2. **With the cheapest GPT model, try this habit: plan, read the plan, reply.** With Luna on Copilot, the stand-in's
-   reply after reading the plan had a median of about 110 words, mostly things it noticed in the plan. Answering only
-   the agent's questions did not lift Luna, and neither did replying to its closing message without opening the plan.
-   Tested with a model playing the owner, on one model family.
+2. **With the cheapest GPT model, try this habit: plan, read the plan, reply with whatever you notice.** In the setup
+   that worked for Luna, the stand-in saw the plan files and could raise anything; on Copilot its reply had a median of
+   about 110 words, mostly things it noticed in the plan. Two narrower setups did not lift Luna: a stand-in that
+   answered only the plan's questions, and one that saw only the closing message and was told to add nothing beyond
+   it. Each of those changed both what the stand-in saw and what it was allowed to say, so the runs cannot put the gain
+   on opening the plan alone. Tested with a model playing the owner, on one model family.
 3. **Do not expect a top-model planner, a top-model reviewer or delegation to save credits.** In the setups we tried,
    Sol reviewing Terra and Sol delegating to Terra each cost more per pass than Terra or Sol alone. Sol planning for
-   Luna cost 19.1 to 24.4 per pass against Sol's own 23.9. It passed 16 to 18 of 30 where nobody read the plan, and 26
-   where a stand-in did; Luna planning for itself passed 28 with the same stand-in, at 4.6 (14.7 with the stand-in's
-   credits).
+   Luna cost 19.1 to 24.4 per pass against Sol's own 23.9. It passed 16 with no reply to the plan, 17 and 18 where a
+   stand-in answered only the plan's questions, and 26 where a stand-in read the plan and could raise anything; Luna
+   planning for itself passed 28 with that same stand-in, at 4.6 (14.7 with the stand-in's credits).
 4. **Read what the agent decided, even when it asked a question.** A question did not mean the points that mattered
    were covered, and the agent may write its decisions where you do not look.
    The owner's own practice, which these runs did not test: before a build that leans on a document or a plan, ask the

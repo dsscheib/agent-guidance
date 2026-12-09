@@ -59,7 +59,7 @@ Pick the lowest tier whose risks match your project; see [Tier gate expectations
 | `production` | External users or uptime commitments | Adds `release-review`, `release-readiness`, readiness & verification registers |
 | `enterprise` | Roles, traceability, supply chain | Adds `docs/ENTERPRISE.md`, PR template, CI/supply-chain gate rows, strict guardrails |
 
-In our tests on fifteen held-out tasks from short requests (twelve changes to existing code and three new builds), on the two models we tried, the work passed about as often with no guidance file as with the `notes` file or the full package: the largest gap was two passes of thirty, too small for the tests to tell apart. Each task was one session's work. The higher tiers add upkeep (current documents, computed verification, release gates), which those tests did not measure. Installing a higher tier over `notes` carries the values you filled in into `PROJECT_PROFILE.md` and keeps any line it cannot place.
+In our tests on fifteen held-out tasks from short requests (twelve changes to existing code and three new builds), on the two models we tried, the work passed about as often with no guidance file as with the `notes` file or the full package: the largest gap was two passes of thirty, too small for the tests to tell apart ([the study](maintainer/V5_STUDY.md)). Each task was one session's work. The higher tiers add upkeep (current documents, computed verification, release gates), which those tests did not measure. Installing a higher tier over `notes` carries the values you filled in into `PROJECT_PROFILE.md` and keeps any line it cannot place.
 
 ## Agent support and selective skills
 

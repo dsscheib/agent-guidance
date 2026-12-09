@@ -77,6 +77,17 @@ class CommandReads(unittest.TestCase):
         self.assertEqual(reads('cat README.md | grep needle | head -100'), [('README.md', None)])
         self.assertEqual(reads('cat README.md 2>&1 | head -30'), [('README.md', (1, 30))])
 
+    def test_a_document_is_one_whole_argument_of_any_stage_and_a_range_needs_one_source(self):
+        # Regression: a quoted file name that contains a document's name earned a whole read, a document printed by a
+        # later stage earned none, and a head after cat of two files gave its lines to the document.
+        self.assertEqual(reads("cat 'notes README.md copy'"), [])
+        self.assertEqual(reads('printf x | cat README.md'), [('README.md', WHOLE)])
+        self.assertEqual(reads('cat other.txt README.md | head -10'), [('README.md', None)])
+        self.assertEqual(reads('cat other.txt README.md'), [('README.md', WHOLE)])
+        self.assertEqual(reads('sed -n 1,40p other.txt README.md'), [('README.md', None)])
+        self.assertEqual(reads('head -n 5 other.txt README.md'), [('README.md', (1, 5))])
+        self.assertEqual(reads('cat README.md | wc -l'), [])
+
     def test_a_document_given_as_input_is_read(self):
         # Regression: cat <FILE earned no read.
         self.assertEqual(reads('cat <README.md'), [('README.md', WHOLE)])
