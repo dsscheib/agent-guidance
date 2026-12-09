@@ -31,6 +31,22 @@ script given a document's name counts as reading it, to an unknown extent. Only 
 for the other tools a call counts whether or not it succeeded.
 Copilot's view reports how many non-blank lines it returned, which is compared with the document's non-blank lines.
 Claude Code's Read without a limit is taken as 2000 lines from its offset. The share is of lines, not of what matters in them.
+
+Known faults, left unfixed (found by the ninth review, DOC-197). The saved runs were not searched for these forms.
+- Copilot's share file is split at every line of three dashes, also inside a fenced block. Printed output after such a
+  line can then count as a call, the rest of a command of several lines after such a line is dropped, and a view's
+  range can be taken from what the view printed.
+- A comment between a pipe and the next line cuts the pipe short (a whole read where one line was shown). A file name
+  in double quotes that is split over a backslash and a line end is not recognized.
+- Input redirects written without a space between them (cat <A<B) and a here-string after a file redirect credit the
+  wrong document.
+- In a brace group fed by a pipe, only the first command is taken to read the input (cat A | { :; head -1; } counts no
+  read).
+- A search program's - among named files is dropped, and ripgrep's -L is taken for grep's option that prints no lines.
+  A search that names a document (grep -m1 . A) is not a read by the rule above, though it prints lines of it.
+- An option that changes what is printed or which lines come out keeps an exact range (sed --debug -n 2p A;
+  cat -s A | sed -n 5p).
+- A file pattern that matches a document at the top of the tree (READM?.md) is not followed.
 """
 import argparse, collections, json, os, re, statistics, subprocess, sys
 from pathlib import Path

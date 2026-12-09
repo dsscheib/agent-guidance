@@ -1,6 +1,6 @@
 # Version 5 study: good results from coding agents on a credit budget
 
-Draft of 2026-12-08. Independent reviews found faults that this version addresses (DOC-190 to DOC-196). Figures cite the
+Draft of 2026-12-08. Independent reviews found faults that this version addresses (DOC-190 to DOC-197). Figures cite the
 entry of the change record in [MAINTAINING.md](../MAINTAINING.md) (`DOC-n`) that records the batch; the real project's
 scorecard and inputs are kept with its runs, outside the repository.
 
@@ -98,7 +98,7 @@ Six terms the findings use, with the detail under "What was tested":
    least 95 percent of its lines) in 988 of 992 and a plan handed to a fresh session in 195 of 195. The count classifies
    the text of tool calls, so it can err both ways. Where two runs of one task differed in
    whether they opened a short document, opening it showed no advantage. Long reference files on the real project were
-   mostly left unopened (DOC-189 to DOC-196).
+   mostly left unopened (DOC-189 to DOC-197).
 
 Findings 2 and 7 do not measure the same thing, and we do not average them. On the task sets, with a plan and a
 stand-in owner's replies, the cheapest GPT model passed as often as Sol (28 of 30 each; Neon passed all 30). The real
@@ -369,9 +369,13 @@ many non-blank lines it returned, which is what gets compared there, and only Co
 missing. Seven reviews found commands the counter classed wrongly, and the last found that Copilot commands of
 several lines had not been read at all (94 of about 8,600 shell calls in the two Copilot batches counted here). With
 the first three reviews' faults fixed, the class of a document changed in 12 of the 1,112 runs; the four later repairs
-changed none. A whole read or a line range is now given only for a short list of command shapes with options the
-counter knows, outside any subshell or group, and any other command that hands a document to a program that may print
-it counts as a read of unknown extent (DOC-189 to DOC-196).
+changed none. The counter now aims to give a whole read or a line range only for a short list of command shapes with
+options it knows, outside any subshell or group, and to count any other command that hands a document to a program
+that may print it as a read of unknown extent. It does not fully hold to that. A further review, the ninth in all,
+found more commands that it credits with too much, with the wrong document, or with no read at all. We stopped
+repairing the counter there, since no repair after the third had changed a count. Those forms are not fixed, the saved
+runs were not searched for them, and they are listed as known limits in `maintainer/harness/reading.py`
+(DOC-189 to DOC-197).
 
 On the harder task set, six batches on Codex, Copilot and Claude Code, 1,112 runs with a record (the 60 Antigravity
 runs kept none):
