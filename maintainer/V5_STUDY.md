@@ -1,6 +1,6 @@
 # Version 5 study: good results from coding agents on a credit budget
 
-Draft of 2026-12-08. Independent reviews found faults that this version addresses (DOC-190, DOC-191). Figures cite the
+Draft of 2026-12-08. Independent reviews found faults that this version addresses (DOC-190 to DOC-194). Figures cite the
 entry of the change record in [MAINTAINING.md](../MAINTAINING.md) (`DOC-n`) that records the batch; the real project's
 scorecard and inputs are kept with its runs, outside the repository.
 
@@ -11,15 +11,16 @@ expensive model and poor ones from the rest, so a monthly credit allowance is go
 results for less, and does anything in how the work is set up (guidance files, planning, review, delegation) make the
 difference?
 
-We tested this in December 2026 with 1,840 scored runs across four command-line agents (Codex, Claude Code,
-Antigravity, Copilot), on two private task sets written by a model that was not under test (412 runs on the first,
+We tested this in December 2026 with 1,840 scored runs (pilot and smoke runs are not in that count) across four
+command-line agents (Codex, Claude Code, Antigravity, Copilot), on two private task sets written by a model that was not under test (412 runs on the first,
 1,428 on the second), and then with 31 builds on one real project,
 [cosmic-swipe](https://github.com/dsscheib/cosmic-swipe), with its owner planning and trying by hand the 27 builds that
 passed an automatic replay.
 
 Each set was pinned by hash before any run on a short request. That is not the whole chronology: runs on fully
-specified requests had already been used to show the tasks could be solved, and reviewers later corrected some checks
-of the harder set with saved runs in hand. The scores in this report use the corrected checks.
+specified requests had already been used to test whether the tasks could be solved (11 of 12 tasks of the first set
+and 14 of 15 of the harder one were solved in those checks; DOC-150, DOC-153), and reviewers later corrected some
+checks of the harder set with saved runs in hand. The scores in this report use the corrected checks.
 
 The opening picture is the owner's experience and the reason for the study, not something it measured.
 
@@ -28,8 +29,10 @@ Six terms the findings use, with the detail under "What was tested":
 - **The task sets.** The first has 12 tasks, the second, harder one 15: twelve changes to existing projects and three
   new builds. Unless a line says otherwise, a figure "of 30" is one setup run twice on the fifteen harder tasks.
 - **A pass.** Every check of the task that gates held. Most look at the finished project; some look at what the agent
-  did or reported during the run. A few checks are reported without gating. After review, three checks of the harder
-  set were waived, and two of the first set on fully specified requests.
+  did or reported during the run. A few checks are reported without gating. After review, two checks of the first set
+  were waived on fully specified requests. Three checks of the harder set were waived when its first stage was
+  rescored after review (DOC-157); the figures here come from the revised set that replaced that scoring, frozen
+  before the later stages (DOC-160).
 - **The four-run rule.** A difference of fewer than four runs of thirty is not called a difference. The rule was fixed
   before the harder set ran.
 - **Sol, Terra, Luna.** OpenAI's GPT-6 models from most to least expensive. Haiku is the cheapest Claude model and
@@ -61,8 +64,10 @@ Six terms the findings use, with the detail under "What was tested":
 4. **Buying structure did not pay in the setups we tried.** Sol planning for Luna passed 16 of 30 with no reply to the
    plan, 17 and 18 where a stand-in answered only the plan's questions, and 26 where a stand-in read the plan files and
    could raise anything, at 19.1 to 24.4 credits per pass (22.2 for the 26, or 33.4 with the stand-in's credits). Luna
-   planning for itself passed 18, 18 and 28 in the matching setups, at 4.6 to 6.4 (4.6 for the 28, or 14.7 with the
-   stand-in). Sol alone passed 28 at 23.9. A Sol reviewer after Terra gave 27 passes against Terra's 26, at 25.2 credits
+   planning for itself and building in one session passed 18, 18 and 28 under the same three kinds of reply, at 4.6 to
+   6.4 (4.6 for the 28, or 14.7 with the stand-in). Two of the Sol arms differ from those in a second way: Luna built
+   with a fresh session per item of the task list. Luna planning for itself in that workflow, with no reply, passed 15
+   at 6.0, against 16 at 21.4 with Sol's plan. Sol alone passed 28 at 23.9. A Sol reviewer after Terra gave 27 passes against Terra's 26, at 25.2 credits
    per pass against 7.0. Sol delegating to Terra passed 30 against Sol's own 28, at 49.6 against 23.9. Each is one setup
    (DOC-160, DOC-161, DOC-164, DOC-165).
 5. **We saw no effect of the guidance package on pass rates on these tasks.** With no guidance file, a short notes file
@@ -92,7 +97,7 @@ Six terms the findings use, with the detail under "What was tested":
    least 95 percent of its lines) in 988 of 992 and a plan handed to a fresh session in 195 of 195. The count classifies
    the text of tool calls, so it can err both ways. Where two runs of one task differed in
    whether they opened a short document, opening it showed no advantage. Long reference files on the real project were
-   mostly left unopened (DOC-189 to DOC-191).
+   mostly left unopened (DOC-189 to DOC-194).
 
 Findings 2 and 7 do not measure the same thing, and we do not average them. On the task sets, with a plan and a
 stand-in owner's replies, the cheapest GPT model passed as often as Sol (28 of 30 each; Neon passed all 30). The real
@@ -204,8 +209,8 @@ DOC-164, DOC-165).
 
 | Setup | Passes | Credits per pass | Against |
 |---|---|---|---|
-| Sol plans, Luna builds with a fresh session per item of its task list, nobody answers | 16 | 21.4 | Luna planning for itself, nobody answers: 18 at 4.6 |
-| The same, a stand-in answers the plan's questions | 17 | 24.4 (27.0) | Luna planning for itself, answered: 18 at 6.4 (8.7) |
+| Sol plans, Luna builds with a fresh session per item of its task list, nobody answers | 16 | 21.4 | Luna planning for itself in the same session-per-item workflow, nobody answers: 15 at 6.0. Luna planning and building in one session: 18 at 4.6 |
+| The same, a stand-in answers the plan's questions | 17 | 24.4 (27.0) | Luna planning and building in one session, answered: 18 at 6.4 (8.7). No session-per-item arm with Luna's own plan was run with answers |
 | Sol plans, Luna builds in one session, one round of answers | 18 | 19.1 (20.9) | The same Luna arm: 18 at 6.4 (8.7). Sol alone: 28 at 23.9 |
 | Sol plans, Terra builds in one session, one round of answers | 24 | 21.7 (23.1) | Terra alone: 26 at 7.0 |
 | Terra builds, Sol reviews | 27 | 25.2 | Terra alone: 26 at 7.0 |
@@ -237,6 +242,13 @@ writing the reply. Taking the model's bill away gives 516, which holds only if a
 and the builder's cost that the stand-in's did; no person was tested.
 Fusion's High level passed 3 of 6 new builds at 58.8 credits a run. Routed models were billed at 0.70 of the pinned rate
 until the end of 2026.
+
+Neon, which passed all 30 runs on Antigravity where no cost could be read, was tried at medium effort on three of the
+changes to existing code, one run each, to see what an arm would cost on Copilot (CLI 1.0.123; the arms above ran on
+1.0.121). All three passed, as Sol's had, at 147.7 credits against Sol's 39.6 on the same three runs, 3.73 times as
+much, in about three times the time. If that ratio held on the other tasks, which three runs cannot show, Sol's 620.2
+credits for thirty runs would become about 2,300. The arm was not run: Neon has three pilot passes on Copilot and no
+full-arm result (DOC-193).
 
 ### Can the owner skip the plan?
 
@@ -353,8 +365,10 @@ does not. "Whole" means the recorded reads covered at least 95 percent of the do
 the whole run, so the count does not say what was opened before the first edit. The counter classifies the text of each
 call, so it can count a read that did not happen and miss one that did. Two details: Copilot's file view reports how
 many non-blank lines it returned, which is what gets compared there, and only Codex's record shows when a file was
-missing. Three reviews found commands the counter classed wrongly; with those fixed, the class of a document changed
-in 12 of the 1,112 runs (DOC-189 to DOC-191).
+missing. Five reviews found commands the counter classed wrongly. With the first three fixed, the class of a document
+changed in 12 of the 1,112 runs; the two later repairs changed none. Since the last one, a whole read or a line range
+is given only for a short list of command shapes, and any other command that hands a document to a program that may
+print it counts as a read of unknown extent (DOC-189 to DOC-194).
 
 On the harder task set, six batches on Codex, Copilot and Claude Code, 1,112 runs with a record (the 60 Antigravity
 runs kept none):
@@ -403,10 +417,11 @@ rates is not measured.
    passed 9 of 12 runs and Terra 3 of 12: two stages of the same three tasks, too few to rank models in general.
 2. **With the cheapest GPT model, try this habit: plan, read the plan, reply with whatever you notice.** In the setup
    that worked for Luna, the stand-in saw the plan files and could raise anything; on Copilot its reply had a median of
-   about 110 words, mostly things it noticed in the plan. Two narrower setups did not lift Luna: a stand-in that
-   answered only the plan's questions, and one that saw only the closing message and was told to add nothing beyond
-   it. Each of those changed both what the stand-in saw and what it was allowed to say, so the runs cannot put the gain
-   on opening the plan alone. Tested with a model playing the owner, on one model family.
+   about 110 words, mostly things it noticed in the plan. Off Copilot, the plan step alone took Luna from 14 of 30
+   to 18 with nobody answering (four more, which just meets the four-run rule), and a stand-in that answered only the
+   plan's questions added nothing to that: 18 again. On Copilot, where Luna alone passed 18, a stand-in that saw only
+   the closing message and was told to add nothing beyond it gave 17. Each of those changed both what the stand-in saw and
+   what it was allowed to say, so the runs cannot put the gain on opening the plan alone. Tested with a model playing the owner, on one model family.
 3. **Do not expect a top-model planner, a top-model reviewer or delegation to save credits.** In the setups we tried,
    Sol reviewing Terra and Sol delegating to Terra each cost more per pass than Terra or Sol alone. Sol planning for
    Luna cost 19.1 to 24.4 per pass against Sol's own 23.9. It passed 16 with no reply to the plan, 17 and 18 where a

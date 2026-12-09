@@ -88,6 +88,50 @@ class CommandReads(unittest.TestCase):
         self.assertEqual(reads('head -n 5 other.txt README.md'), [('README.md', (1, 5))])
         self.assertEqual(reads('cat README.md | wc -l'), [])
 
+    def test_an_option_value_or_expression_is_not_a_file_and_input_serves_when_no_file_is_given(self):
+        # Regression: head -n 4 <FILE and sed -n 2,4p <FILE earned no read, because the count and the expression were
+        # taken for files; nl -s FILE other earned a whole read of the separator.
+        self.assertEqual(reads('head -n 4 < README.md'), [('README.md', (1, 4))])
+        self.assertEqual(reads('sed -n 2,4p < README.md'), [('README.md', (2, 4))])
+        self.assertEqual(reads('sed -n -e 3,9p README.md'), [('README.md', (3, 9))])
+        self.assertEqual(reads('nl -s README.md other.txt'), [])
+        self.assertEqual(reads('head -n -5 README.md'), [('README.md', None)])
+        self.assertEqual(reads('head -c 100 README.md'), [('README.md', None)])
+
+    def test_what_is_piped_into_a_stage_with_files_of_its_own_is_never_shown(self):
+        # Regression: cat A | head -n 3 B gave three lines of both, a shell command piped to wc earned a whole read, and
+        # a quoted *.md was taken for every Markdown file.
+        self.assertEqual(reads('cat README.md | head -n 3 DESIGN_DOC.md'), [('DESIGN_DOC.md', (1, 3))])
+        self.assertEqual(reads('cat README.md | grep total DESIGN_DOC.md'), [])
+        self.assertEqual(reads('bash -c "cat README.md" | wc -l'), [])
+        self.assertEqual(reads('bash -c "cat README.md" | head -3'), [('README.md', None)])
+        self.assertEqual(reads('cat "*.md"'), [])
+        self.assertEqual(reads("cat '*.md'"), [])
+        self.assertEqual(sorted(d for d, _ in reads('cat *.md')), ['DESIGN_DOC.md', 'PROJECT_PROFILE.md', 'README.md'])
+        self.assertEqual(sorted(d for d, _ in reads('bash -lc "cat *.md"')), ['DESIGN_DOC.md', 'PROJECT_PROFILE.md', 'README.md'])
+        self.assertEqual(reads('cat README.md | python3 tool.py DESIGN_DOC.md'), [('README.md', None), ('DESIGN_DOC.md', None)])
+
+    def test_whole_reads_and_ranges_are_given_only_for_known_shapes(self):
+        # Regression: an attached expression (--expression=2,5p) earned no read and a long option's value a whole one;
+        # input piped to a shell command or to cat - was lost; input piped to printf earned a read; tac piped to head
+        # earned the first lines for showing the last; a script fed by a here-document earned a read through wc.
+        self.assertEqual(reads('sed -n --expression=2,5p README.md'), [('README.md', (2, 5))])
+        self.assertEqual(reads('sed -n -e2,5p README.md'), [('README.md', (2, 5))])
+        self.assertEqual(reads('sed -ne 2,5p README.md'), [('README.md', (2, 5))])
+        self.assertEqual(reads('nl --number-separator README.md DESIGN_DOC.md'), [('DESIGN_DOC.md', WHOLE)])
+        self.assertEqual(reads('nl --some-new-option README.md'), [('README.md', None)])
+        self.assertEqual(reads("cat README.md | sh -c 'head -3'"), [('README.md', None)])
+        self.assertEqual(reads('cat README.md | bash -c "cat DESIGN_DOC.md"'), [('DESIGN_DOC.md', None)])
+        self.assertEqual(reads('cat README.md | cat - DESIGN_DOC.md'), [('README.md', None), ('DESIGN_DOC.md', None)])
+        self.assertEqual(reads('cat README.md | printf done'), [])
+        self.assertEqual(reads('cat README.md | true'), [])
+        self.assertEqual(reads('tac README.md | head -3'), [('README.md', None)])
+        self.assertEqual(reads('tac README.md'), [('README.md', WHOLE)])
+        self.assertEqual(reads('cat README.md | head -40 | cat'), [('README.md', None)])
+        self.assertEqual(reads('bat --line-range=1:40 README.md'), [('README.md', None)])
+        self.assertEqual(reads("python3 - <<'PY' | wc -l\nprint(open('README.md').read())\nPY"), [])
+        self.assertEqual(reads("python3 - <<'PY'\nprint(open('README.md').read())\nPY"), [('README.md', None)])
+
     def test_a_document_given_as_input_is_read(self):
         # Regression: cat <FILE earned no read.
         self.assertEqual(reads('cat <README.md'), [('README.md', WHOLE)])

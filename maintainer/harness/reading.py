@@ -48,9 +48,29 @@ READ_PROGRAMS = {'cat', 'nl', 'bat', 'less', 'more', 'tac', 'head', 'tail', 'sed
 WHOLE_PROGRAMS = {'cat', 'nl', 'bat', 'less', 'more', 'tac'}  # print all of each file
 NO_READ_PROGRAMS = {'rg', 'grep', 'egrep', 'fgrep', 'ag', 'wc', 'ls', 'find', 'test', '[', '[[', 'stat', 'file', 'diff', 'echo',
                     'printf', 'touch', 'mkdir', 'rm', 'mv', 'cp', 'chmod', 'cd', 'export', 'sha256sum', 'md5sum', 'du', 'realpath',
-                    'apply_patch', 'patch', 'tee'}
+                    'apply_patch', 'patch', 'tee', 'true', 'false', ':', 'pwd', 'date', 'sleep', 'basename', 'dirname', 'which',
+                    'whoami', 'uname'}
 GIT_NO_READ = {'grep', 'status', 'diff', 'log', 'add', 'commit', 'ls-files', 'apply', 'mv', 'rm'}
 SHELLS = {'sh', 'bash', 'zsh', 'dash'}
+SEARCH_PROGRAMS = {'rg', 'grep', 'egrep', 'fgrep', 'ag'}
+VALUE_OPTIONS = {  # options whose value is the next argument (or the rest of the word), per program that prints files
+    'head': {'-n', '-c', '--lines', '--bytes'},
+    'tail': {'-n', '-c', '-s', '--lines', '--bytes', '--sleep-interval', '--pid', '--max-unchanged-stats'},
+    'nl': {'-b', '-d', '-f', '-h', '-i', '-l', '-n', '-s', '-v', '-w', '--body-numbering', '--section-delimiter', '--footer-numbering',
+           '--header-numbering', '--line-increment', '--join-blank-lines', '--number-format', '--number-separator',
+           '--starting-line-number', '--number-width'},
+    'tac': {'-s', '--separator'},
+    'sed': {'-e', '-f', '-l', '--expression', '--file', '--line-length'},
+    'awk': {'-F', '-v', '-f', '-e', '--field-separator', '--assign', '--file', '--source'},
+    'bat': {'-l', '--language', '-r', '--line-range', '-H', '--highlight-line', '--style', '--theme', '--paging', '--wrap', '--tabs',
+            '--color', '--decorations', '--file-name', '-m', '--map-syntax', '--terminal-width', '--italic-text', '--pager'},
+    'less': {'-b', '-h', '-j', '-k', '-o', '-O', '-p', '-P', '-t', '-T', '-x', '-y', '-z', '-#'},
+    'more': {'-n', '--lines'},
+}
+LONG_FLAGS = {'--number', '--number-nonblank', '--squeeze-blank', '--show-all', '--show-ends', '--show-tabs', '--show-nonprinting',
+              '--quiet', '--silent', '--verbose', '--zero-terminated', '--regexp-extended', '--posix', '--debug', '--null-data',
+              '--separate', '--unbuffered', '--sandbox', '--plain', '--before', '--regex', '--no-renumber'}  # long options with no value
+QUOTED_STAR = '\ue000'  # stands for a * inside quotes, which names no files
 KEYWORDS = {'do', 'then', 'else', 'if', 'elif', 'while', 'until', 'time', '!', '{'}
 SED_RANGE = re.compile(r'(\d+)(?:,(\d+|\$))?p')
 MISSING = "['\"\u2018\u2019]?: No such file or directory"
@@ -73,7 +93,8 @@ def names(doc, text, fixture='', whole=False):
 
 def shell_commands(text):
     """A shell line as commands, each a list of pipeline stages, each (words, redirects). Quotes and backslashes are
-    respected and removed, comments dropped; a redirect is (operator, target) with operator '<', '>' or '<<'."""
+    respected and removed, comments dropped; a redirect is (operator, target) with operator '<', '>' or '<<'. A * inside
+    quotes becomes QUOTED_STAR, since it names no files."""
     commands, stages, words, redirects = [], [], [], []
     word, quoted, i, n = [], False, 0, len(text)
 
@@ -101,17 +122,17 @@ def shell_commands(text):
     while i < n:
         c = text[i]
         if c == '\\' and i + 1 < n:
-            word.append(text[i + 1]); i += 2; continue
+            word.append(QUOTED_STAR if text[i + 1] == '*' else text[i + 1]); i += 2; continue
         if c == "'":
             close = text.find("'", i + 1)
             close = n if close < 0 else close
-            word.append(text[i + 1:close]); quoted = True; i = close + 1; continue
+            word.append(text[i + 1:close].replace('*', QUOTED_STAR)); quoted = True; i = close + 1; continue
         if c == '"':
             i += 1
             while i < n and text[i] != '"':
                 if text[i] == '\\' and i + 1 < n:
                     i += 1
-                word.append(text[i]); i += 1
+                word.append(QUOTED_STAR if text[i] == '*' else text[i]); i += 1
             quoted = True; i += 1; continue
         if c == '#' and not word and not quoted:
             while i < n and text[i] != '\n':
@@ -173,46 +194,172 @@ def reads_nothing(name, args):
     return name in NO_READ_PROGRAMS
 
 
+def operands(name, args):
+    """(files, expressions, sure) among the arguments of a program that prints files, read as getopt would. The value of
+    an option (nl -s X, head -n 4, sed -e X, --expression=X) is not a file, and neither is the expression sed or awk
+    runs. sure is False when a long option this does not know might have taken the next argument as its value."""
+    takes = VALUE_OPTIONS.get(name, ())
+    files, expressions, state = [], [], {'by_option': False}
+    sure, options_open, k = True, True, 0
+
+    def value(option, text):
+        if option in ('-e', '--expression'):
+            expressions.append(text)
+        state['by_option'] = state['by_option'] or option in ('-e', '--expression', '-f', '--file')
+
+    while k < len(args):
+        arg = args[k]
+        k += 1
+        if options_open and arg == '--':
+            options_open = False
+        elif options_open and arg.startswith('--'):
+            option, attached, text = arg.partition('=')
+            if attached:
+                value(option, text)
+            elif option in takes:
+                if k < len(args):
+                    value(option, args[k])
+                    k += 1
+            elif option not in LONG_FLAGS:
+                sure = False
+        elif options_open and arg.startswith('-') and arg != '-':
+            for j, letter in enumerate(arg[1:], 1):
+                if '-' + letter in takes:  # the rest of the word is its value, or else the next word is
+                    if arg[j + 1:]:
+                        value('-' + letter, arg[j + 1:])
+                    elif k < len(args):
+                        value('-' + letter, args[k])
+                        k += 1
+                    break
+        elif not (arg.startswith('+') and name in ('less', 'more', 'tail')):
+            files.append(arg)
+    if name in ('sed', 'awk') and not state['by_option'] and files:
+        expressions, files = [files[0]], files[1:]
+    if name == 'awk':
+        files = [f for f in files if not re.fullmatch(r'\w+=.*', f)]
+    return files, expressions, sure
+
+
 def line_range(name, args):
     """The lines head or sed -n print of their input, or None when that cannot be told."""
     if name == 'head':
-        for k, arg in enumerate(args):
-            count = re.fullmatch(r'-(?:n)?(\d+)', arg) or (arg in ('-n', '--lines') and k + 1 < len(args) and re.fullmatch(r'(\d+)', args[k + 1]))
-            if count:
-                return (1, int(count.group(1)))
-        return (1, 10) if not any(a.startswith('-') for a in args) else None
-    if name == 'sed' and '-n' in args:
-        ranges = [SED_RANGE.fullmatch(a) for a in args if not a.startswith('-')]
-        ranges = [r for r in ranges if r]
-        if len(ranges) == 1:
-            return (int(ranges[0].group(1)), END if ranges[0].group(2) == '$' else int(ranges[0].group(2) or ranges[0].group(1)))
+        count, k = '10', 0
+        while k < len(args):
+            arg = args[k]
+            k += 1
+            if arg in ('-n', '--lines') and k < len(args):
+                count = args[k]
+                k += 1
+            elif re.fullmatch(r'-n.+|--lines=.+|-\d+', arg):
+                count = arg.split('=', 1)[1] if arg.startswith('--') else arg[2:] if arg.startswith('-n') else arg[1:]
+            elif arg.startswith('-') and arg not in ('-', '--', '-q', '-v', '--quiet', '--silent', '--verbose'):
+                return None  # bytes, or an option this does not know
+        return (1, int(count)) if count.isdigit() else None  # -n -5 is all but the last five
+    if name == 'sed':
+        _, expressions, sure = operands(name, args)
+        quiet = any(re.fullmatch(r'-[a-zA-Z]*n[a-zA-Z]*|--quiet|--silent', a) for a in args if a not in expressions)
+        lines = SED_RANGE.fullmatch(expressions[0]) if sure and quiet and len(expressions) == 1 else None
+        if lines:
+            return (int(lines.group(1)), END if lines.group(2) == '$' else int(lines.group(2) or lines.group(1)))
     return None
+
+
+def shell_script(name, args):
+    """The command text a shell is given to run (bash -lc '...'), or None."""
+    if name in SHELLS:
+        for k, arg in enumerate(args[:-1]):
+            if re.fullmatch(r'-\w*c', arg):
+                return args[k + 1].replace(QUOTED_STAR, '*')
+    return None
+
+
+def stage_docs(name, args, redirects, docs, fixture):
+    """(documents, source files, passes) for one stage of a pipe: the documents it hands to a program that may print
+    them, the files that program was given, and whether what is piped into the stage may show in its output. A stage
+    with files of its own, an input redirect or no use for input (echo, a listing, a search given files) passes nothing
+    on: what was piped into it is never shown."""
+    if any(op == '>' for op, _ in redirects) or not name:
+        return [], [], False
+    given = [target for op, target in redirects if op == '<']
+    script = shell_script(name, args)
+    if script is not None:
+        inner = [stage_docs(*program(stages[0][0]), stages[0][1], docs, fixture)[2] for stages in shell_commands(script)]
+        return [d for d, _ in command_reads(script, docs, fixture)], [], any(inner) and not given
+    plain = [a for a in args if not a.startswith('-')]
+    if reads_nothing(name, args):
+        searches_input = name in SEARCH_PROGRAMS and not (len(plain) > 1 or plain and any(a in ('-e', '-f', '-r', '-R') for a in args))
+        return [], [], (searches_input or name == 'tee') and not given
+    if name not in READ_PROGRAMS:
+        # a script or interpreter: what its arguments name anywhere, and it may read what is piped to it
+        found = [d for d in docs if any(names(d, a, fixture) for a in args) or any(names(d, f, fixture, whole=True) for f in given)]
+        return found, [], not given
+    if name == 'sed' and any(re.fullmatch(r'-[a-zA-Z]*i.*|--in-place.*', a) for a in args):
+        return [], [], False
+    files = operands(name, args)[0]
+    source = [f for f in files if f != '-'] or given
+    found = [d for d in docs if any(names(d, f, fixture, whole=True) for f in source)]
+    return found, source, not given and (not source or '-' in files)
+
+
+def pipe_reads(parsed, docs, fixture):
+    """(document, range) for a pipe whose output reaches the agent; parsed is [(program, arguments, redirects)]. Only a
+    few shapes earn a whole read or a line range: one program that prints its files with options this knows (cat, nl,
+    bat, less, more, tac; head; sed -n with one range and one file), or cat, nl or bat of one file piped to head or to
+    sed -n with one range. Any other way of handing a document to a program that may print it is a read of unknown
+    extent."""
+    if len(parsed) == 1 and shell_script(*parsed[0][:2]) is not None:
+        return command_reads(shell_script(*parsed[0][:2]), docs, fixture)
+    found, sources, k = [], [], len(parsed)
+    while k > 0:
+        k -= 1
+        mine, source, passes = stage_docs(*parsed[k], docs, fixture)
+        found, sources = mine + found, [source] + sources
+        if not passes:
+            break
+    shown = parsed[k:]
+    name, args = shown[0][:2]
+    sure = name in READ_PROGRAMS and operands(name, args)[2]
+    whole = name in WHOLE_PROGRAMS and not (name == 'bat' and any(a.startswith(('-r', '--line-range')) for a in args))
+    one_file = len(sources[0]) == 1 and len(found) == 1  # a line range of several files printed together says nothing of each
+    extent = None
+    if sure and len(shown) == 1:
+        if name == 'head':
+            extent = line_range(name, args)  # of each file it is given
+        elif name == 'sed':
+            extent = line_range(name, args) if one_file else None
+        elif whole:
+            extent = WHOLE
+    elif sure and len(shown) == 2 and whole and name != 'tac' and one_file and shown[1][0] in ('head', 'sed'):
+        files, _, known = operands(*shown[1][:2])
+        if known and not files and not any(op == '<' for op, _ in shown[1][2]):
+            extent = line_range(*shown[1][:2])  # cat A | head -40; nl A | sed -n 1,40p
+    return [(d, extent) for d in dict.fromkeys(found)]
 
 
 def command_reads(command, docs, fixture=''):
     """(document, range) for each document a shell command reads; range is (first, last) in lines, or None when the
     command reads it to an extent this cannot tell. The command is split as a shell would: quoted text and comments are
-    not taken for commands, and every stage of a pipe is looked at. What counts is the program a document is given to, as
-    one whole argument or as its input. One that prints files (cat, nl, sed, head and the like) reads it: whole when its output is not piped on,
-    the range head or sed -n names when one of them is the program or the only thing after it, otherwise to an unknown
-    extent. A search, a listing, an echo, a file operation, a patch and a command whose output goes to a file read
-    nothing. Any other program (a script, an interpreter) may read what it is given, or what the text fed to it names, to
-    an unknown extent."""
+    not taken for commands, and a quoted * is not a pattern. In a pipe, what reaches the agent starts at the last stage
+    that takes nothing from the pipe (it has files of its own, an input redirect, or no use for input): what was piped
+    into that stage is never shown. A document counts where it is one whole file argument of a program that prints
+    files, or that program's input; an option's value and the expression sed or awk runs are not files. Whole reads
+    and line ranges are given only for the few shapes pipe_reads lists; every other such command reads to an unknown
+    extent. A search, a listing, an echo, a file operation, a patch, a command whose output goes to a file and a pipe
+    that ends in a count read nothing. Any other program (a script, an interpreter) may read what it is given, what is
+    piped to it, or what the text fed to it names, to an unknown extent."""
     out = []
     for text in HEREDOC.finditer(command):
         # Text fed to a program. A script may read what it names; text that cat prints or a patch applies reads nothing.
-        fed = [(stage, stages[-1]) for stages in shell_commands(text.group('line')) for stage in stages if any(op == '<<' for op, _ in stage[1])]
+        fed = [(stage, stages[-1], stages[k + 1:]) for stages in shell_commands(text.group('line'))
+               for k, stage in enumerate(stages) if any(op == '<<' for op, _ in stage[1])]
         name, args = program(fed[-1][0][0]) if fed else ('', [])
-        to_file = any(op == '>' for stage, last in fed for op, _ in stage[1] + last[1])
-        if name and not to_file and name not in READ_PROGRAMS and not reads_nothing(name, args):
+        to_file = any(op == '>' for stage, last, later in fed for op, _ in stage[1] + last[1])
+        counted = any(program(words)[0] == 'wc' for stage, last, later in fed for words, _ in later)
+        if name and not to_file and not counted and name not in READ_PROGRAMS and not reads_nothing(name, args):
             out += [(d, None) for d in docs if names(d, text.group('body'), fixture)]
     commands = shell_commands(HEREDOC.sub(lambda m: m.group('line'), command))
     for index, stages in enumerate(commands):
         name, args = program(stages[0][0])
-        if name in SHELLS and any(re.fullmatch(r'-\w*c', a) for a in args):
-            script = [a for k, a in enumerate(args) if k and re.fullmatch(r'-\w*c', args[k - 1])]
-            out += command_reads(script[0], docs, fixture) if script else []
-            continue
         if name == 'for' and len(args) > 2 and args[1] == 'in':
             # for f in A B; do cat "$f"; done reads A and B if a program that reads is given the variable later in the command
             found = [d for d in docs if any(names(d, a, fixture, whole=True) for a in args[2:])]
@@ -220,35 +367,13 @@ def command_reads(command, docs, fixture=''):
             if found and any(n and not reads_nothing(n, a) for n, a in uses):
                 out += [(d, None) for d in found]
             continue
-        if any(op == '>' for op, _ in stages[-1][1]) or program(stages[-1][0])[0] == 'wc' and len(stages) > 1:
-            continue  # what the command prints goes to a file, or only a count of it comes back
-        for position, (words, redirects) in enumerate(stages):
-            name, args = program(words)
-            if not name or reads_nothing(name, args) or any(op == '>' for op, _ in redirects):
-                continue
-            files = [a for a in args if not a.startswith('-')] or [target for op, target in redirects if op == '<']
-            if name not in READ_PROGRAMS:
-                # a script or interpreter: what its arguments name anywhere, to an extent nobody can tell
-                out += [(d, None) for d in docs if any(names(d, a, fixture) for a in args) or any(names(d, f, fixture, whole=True) for f in files)]
-                continue
-            if name == 'sed':
-                if any(re.fullmatch(r'-\w*i\w*|--in-place.*', a) for a in args):
-                    continue
-                files = [f for f in files if not SED_RANGE.fullmatch(f)]
-            found = [d for d in docs if any(names(d, f, fixture, whole=True) for f in files)]
-            one_file = len(files) == 1 and len(found) == 1  # a line range of several files printed together says nothing of each
-            after = [program(s[0]) for s in stages[position + 1:]]
-            if name == 'head' and not after:
-                extent = line_range(name, args)  # of each file it is given
-            elif name == 'sed' and not after:
-                extent = line_range(name, args) if one_file else None
-            elif name in WHOLE_PROGRAMS and not after:
-                extent = WHOLE
-            elif name in WHOLE_PROGRAMS and len(after) == 1 and one_file:
-                extent = line_range(*after[0])  # cat A | head -40; nl A | sed -n 1,40p
-            else:
-                extent = None
-            out += [(d, extent) for d in found]
+        if any(op == '>' for op, _ in stages[-1][1]):
+            continue  # what the command prints goes to a file
+        parsed = [(*program(words), redirects) for words, redirects in stages]
+        counts = [k for k, stage in enumerate(parsed) if k and stage[0] == 'wc']
+        parsed = parsed[counts[-1] + 1:] if counts else parsed  # only a count of what came before it comes back
+        if parsed:
+            out += pipe_reads(parsed, docs, fixture)
     return out
 
 
