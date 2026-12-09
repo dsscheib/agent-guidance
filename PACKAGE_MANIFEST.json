@@ -45,6 +45,7 @@
     "CHANGELOG.md",
     ".gitignore",
     "docs/AGENT_TOOLS.md",
+    "docs/WORKING_WITH_AGENTS.md",
     "docs/procedures/upgrade-guidance.md",
     ".github/hooks/guidance_stop.py",
     ".github/workflows/",

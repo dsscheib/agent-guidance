@@ -96,5 +96,6 @@ To run checks on every commit, enable the hook: `git config core.hooksPath scrip
 
 ## Further reading and benchmark results
 
+- **Working with an agent:** see [docs/WORKING_WITH_AGENTS.md](docs/WORKING_WITH_AGENTS.md) for a one-page habit for the engineer who writes the request and a starting model per tool, drawn from [the study](maintainer/V5_STUDY.md).
 - **Adoption guide & v4 overview:** see [maintainer/README.md](maintainer/README.md) for when to adopt (or skip) this package, recommended tier adoption steps, and a map of repository tooling.
 - **Evaluation results:** see [maintainer/RESULTS.md](maintainer/RESULTS.md) for the no-guidance vs. v4 benchmark summary and full per-run log across Claude Code, Codex, and Antigravity.
