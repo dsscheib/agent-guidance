@@ -132,6 +132,38 @@ class CommandReads(unittest.TestCase):
         self.assertEqual(reads("python3 - <<'PY' | wc -l\nprint(open('README.md').read())\nPY"), [])
         self.assertEqual(reads("python3 - <<'PY'\nprint(open('README.md').read())\nPY"), [('README.md', None)])
 
+    def test_an_exact_extent_needs_known_options_and_a_command_that_is_not_grouped(self):
+        # Regression: bat -pr 2:4 earned a whole read, an unknown --option=value and sed -f left the extent exact, a
+        # subshell after a pipe (cat A | (head -3)) earned a whole read, and less A | head -3 a range.
+        self.assertEqual(reads('bat -pr 2:4 README.md'), [('README.md', None)])
+        self.assertEqual(reads('bat -p README.md'), [('README.md', WHOLE)])
+        self.assertEqual(reads('cat --some-option=1 README.md'), [('README.md', None)])
+        self.assertEqual(reads('cat -x README.md'), [('README.md', None)])
+        self.assertEqual(reads('sed -n -f extra.sed -e 2p README.md'), [('README.md', None)])
+        self.assertEqual(reads('cat README.md | (head -3)'), [('README.md', None)])
+        self.assertEqual(reads('(cat README.md) | head -3'), [('README.md', None)])
+        self.assertEqual(reads('{ cat README.md; } | head -3'), [('README.md', None)])
+        self.assertEqual(reads('if true; then cat README.md; fi | head -3'), [('README.md', None)])
+        self.assertEqual(reads('less README.md | head -3'), [('README.md', None)])
+        self.assertEqual(reads('echo "$(cat README.md)"'), [('README.md', None)])
+        self.assertEqual(reads('cat README.md; (cd sub && ls)'), [('README.md', WHOLE)])
+        self.assertEqual(reads('if [ -f README.md ]; then cat README.md; fi'), [('README.md', WHOLE)])
+
+    def test_redirected_input_and_a_search_pattern_are_followed(self):
+        # Regression: a shell command or tee given a document as input earned no read, cat - B <A dropped A, and the
+        # pattern of grep -e was taken for a file, which dropped what was piped in.
+        self.assertEqual(reads("sh -c 'head -3' < README.md"), [('README.md', None)])
+        self.assertEqual(reads('tee < README.md'), [('README.md', None)])
+        self.assertEqual(reads('cat - DESIGN_DOC.md < README.md'), [('DESIGN_DOC.md', None), ('README.md', None)])
+        self.assertEqual(reads('cat README.md | grep -e .'), [('README.md', None)])
+        self.assertEqual(reads('cat README.md | grep -e . DESIGN_DOC.md'), [])
+        self.assertEqual(reads('cat README.md | grep -c total'), [])
+
+    def test_a_code_fence_in_a_copilot_record_is_not_a_command(self):
+        # the output block under a shell call opens and closes with a line of backquotes
+        text = share(bash('cat docs/OPEN_WORK.md'))
+        self.assertEqual(reading.copilot_reads(text, ALL, FX), [('docs/OPEN_WORK.md', WHOLE)])
+
     def test_a_document_given_as_input_is_read(self):
         # Regression: cat <FILE earned no read.
         self.assertEqual(reads('cat <README.md'), [('README.md', WHOLE)])

@@ -67,6 +67,11 @@ VALUE_OPTIONS = {  # options whose value is the next argument (or the rest of th
     'less': {'-b', '-h', '-j', '-k', '-o', '-O', '-p', '-P', '-t', '-T', '-x', '-y', '-z', '-#'},
     'more': {'-n', '--lines'},
 }
+FLAG_LETTERS = {'cat': 'AbeEnstTuv', 'nl': 'p', 'tac': 'br', 'bat': 'pnAuP', 'sed': 'nErsuz', 'head': 'qvz', 'tail': 'fFqvzr',
+                'less': None, 'more': None}  # short options with no value, per program; None: any
+SEARCH_VALUE_OPTIONS = {'-e', '-f', '-m', '-A', '-B', '-C', '-d', '-D', '-g', '-t', '-T', '-j', '--regexp', '--file', '--max-count',
+                        '--after-context', '--before-context', '--context', '--include', '--exclude', '--exclude-dir', '--glob',
+                        '--type', '--type-not'}
 LONG_FLAGS = {'--number', '--number-nonblank', '--squeeze-blank', '--show-all', '--show-ends', '--show-tabs', '--show-nonprinting',
               '--quiet', '--silent', '--verbose', '--zero-terminated', '--regexp-extended', '--posix', '--debug', '--null-data',
               '--separate', '--unbuffered', '--sandbox', '--plain', '--before', '--regex', '--no-renumber'}  # long options with no value
@@ -74,6 +79,8 @@ QUOTED_STAR = '\ue000'  # stands for a * inside quotes, which names no files
 KEYWORDS = {'do', 'then', 'else', 'if', 'elif', 'while', 'until', 'time', '!', '{'}
 SED_RANGE = re.compile(r'(\d+)(?:,(\d+|\$))?p')
 MISSING = "['\"\u2018\u2019]?: No such file or directory"
+CLOSERS = {'fi', 'done', 'esac', '}'}
+SUBSTITUTION = re.compile(r'\$\(([^()]*)\)|`([^`]*)`')
 HEREDOC = re.compile(r"^(?P<line>[^\n]*<<-?\s*(?P<quote>['\"]?)(?P<tag>\w+)(?P=quote)[^\n]*)\n(?P<body>.*?)\n[ \t]*(?P=tag)[ \t]*$", re.MULTILINE | re.DOTALL)
 
 
@@ -91,12 +98,15 @@ def names(doc, text, fixture='', whole=False):
     return re.search(r'(?:^|[\s"\'=(`])' + path + r'(?![\w.*-])', text) is not None
 
 
-def shell_commands(text):
+def shell_commands(text, notes=None):
     """A shell line as commands, each a list of pipeline stages, each (words, redirects). Quotes and backslashes are
     respected and removed, comments dropped; a redirect is (operator, target) with operator '<', '>' or '<<'. A * inside
-    quotes becomes QUOTED_STAR, since it names no files."""
+    quotes becomes QUOTED_STAR, since it names no files. Commands inside parentheses or backquotes are returned like any
+    others; notes, when given, gets one flag per command: whether it stands inside them or is piped into them, so that
+    what it prints may be cut down before it reaches the caller."""
     commands, stages, words, redirects = [], [], [], []
     word, quoted, i, n = [], False, 0, len(text)
+    depth, cut = 0, False  # inside ( ) or ` `; piped into a group
 
     def end_word():
         nonlocal word, quoted
@@ -112,11 +122,13 @@ def shell_commands(text):
         words, redirects = [], []
 
     def end_command():
-        nonlocal stages
+        nonlocal stages, cut
         end_stage()
         if stages:
             commands.append(stages)
-        stages = []
+            if notes is not None:
+                notes.append(depth > 0 or cut)
+        stages, cut = [], False
 
     pending = None  # a redirect operator waiting for its target
     while i < n:
@@ -162,7 +174,17 @@ def shell_commands(text):
                 i += 1
             pending = op
             continue
-        if c in ';&|()\n':
+        if c in '()`':
+            if pending and (word or quoted):
+                redirects.append((pending, ''.join(word))); word, quoted = [], False
+            pending = None
+            opens = c == '(' or c == '`' and depth == 0
+            end_stage()
+            cut = opens and bool(stages)
+            end_command()
+            depth = depth + 1 if opens else max(depth - 1, 0)
+            i += 1; continue
+        if c in ';&|\n':
             if pending and (word or quoted):
                 redirects.append((pending, ''.join(word))); word, quoted = [], False
             pending = None
@@ -197,15 +219,19 @@ def reads_nothing(name, args):
 def operands(name, args):
     """(files, expressions, sure) among the arguments of a program that prints files, read as getopt would. The value of
     an option (nl -s X, head -n 4, sed -e X, --expression=X) is not a file, and neither is the expression sed or awk
-    runs. sure is False when a long option this does not know might have taken the next argument as its value."""
+    runs. sure is False whenever something keeps this from telling exactly what is printed: an option it does not know
+    for this program, a script file (sed -f), a line range (bat -r), or input mixed in with the files (-)."""
     takes = VALUE_OPTIONS.get(name, ())
-    files, expressions, state = [], [], {'by_option': False}
-    sure, options_open, k = True, True, 0
+    letters = FLAG_LETTERS.get(name, '')
+    files, expressions, state = [], [], {'by_option': False, 'sure': True}
+    options_open, k = True, 0
 
     def value(option, text):
         if option in ('-e', '--expression'):
             expressions.append(text)
         state['by_option'] = state['by_option'] or option in ('-e', '--expression', '-f', '--file')
+        if option in ('-f', '--file') and name == 'sed' or option in ('-r', '--line-range') and name == 'bat':
+            state['sure'] = False
 
     while k < len(args):
         arg = args[k]
@@ -214,14 +240,14 @@ def operands(name, args):
             options_open = False
         elif options_open and arg.startswith('--'):
             option, attached, text = arg.partition('=')
-            if attached:
-                value(option, text)
-            elif option in takes:
-                if k < len(args):
+            if option in takes:
+                if attached:
+                    value(option, text)
+                elif k < len(args):
                     value(option, args[k])
                     k += 1
-            elif option not in LONG_FLAGS:
-                sure = False
+            elif attached or option not in LONG_FLAGS:
+                state['sure'] = False
         elif options_open and arg.startswith('-') and arg != '-':
             for j, letter in enumerate(arg[1:], 1):
                 if '-' + letter in takes:  # the rest of the word is its value, or else the next word is
@@ -231,13 +257,41 @@ def operands(name, args):
                         value('-' + letter, args[k])
                         k += 1
                     break
+                if letters is not None and letter not in letters and not (letter.isdigit() and name in ('head', 'tail')):
+                    state['sure'] = False
         elif not (arg.startswith('+') and name in ('less', 'more', 'tail')):
             files.append(arg)
     if name in ('sed', 'awk') and not state['by_option'] and files:
         expressions, files = [files[0]], files[1:]
     if name == 'awk':
         files = [f for f in files if not re.fullmatch(r'\w+=.*', f)]
-    return files, expressions, sure
+    return files, expressions, state['sure'] and '-' not in files
+
+
+def search_inputs(args):
+    """(files, recursive) of a search program's arguments: the pattern and the values of options are not files."""
+    files, by_option, recursive, k = [], False, False, 0
+    while k < len(args):
+        arg = args[k]
+        k += 1
+        if arg == '--':
+            files += args[k:]
+            break
+        if arg.startswith('--'):
+            option, attached, _ = arg.partition('=')
+            by_option = by_option or option in ('--regexp', '--file')
+            recursive = recursive or option in ('--recursive', '--dereference-recursive')
+            k += 1 if not attached and option in SEARCH_VALUE_OPTIONS else 0
+        elif arg.startswith('-') and arg != '-':
+            for j, letter in enumerate(arg[1:], 1):
+                recursive = recursive or letter in 'rR'
+                if '-' + letter in SEARCH_VALUE_OPTIONS:
+                    by_option = by_option or letter in 'ef'
+                    k += 0 if arg[j + 1:] else 1
+                    break
+        else:
+            files.append(arg)
+    return (files if by_option else files[1:]), recursive
 
 
 def line_range(name, args):
@@ -277,28 +331,31 @@ def stage_docs(name, args, redirects, docs, fixture):
     """(documents, source files, passes) for one stage of a pipe: the documents it hands to a program that may print
     them, the files that program was given, and whether what is piped into the stage may show in its output. A stage
     with files of its own, an input redirect or no use for input (echo, a listing, a search given files) passes nothing
-    on: what was piped into it is never shown."""
+    on: what was piped into it is never shown. Redirected input counts like a file wherever the stage reads input."""
     if any(op == '>' for op, _ in redirects) or not name:
         return [], [], False
     given = [target for op, target in redirects if op == '<']
+    fed = [d for d in docs if any(names(d, f, fixture, whole=True) for f in given)]
     script = shell_script(name, args)
     if script is not None:
-        inner = [stage_docs(*program(stages[0][0]), stages[0][1], docs, fixture)[2] for stages in shell_commands(script)]
-        return [d for d, _ in command_reads(script, docs, fixture)], [], any(inner) and not given
-    plain = [a for a in args if not a.startswith('-')]
+        takes_input = any(stage_docs(*program(stages[0][0]), stages[0][1], docs, fixture)[2] for stages in shell_commands(script))
+        return [d for d, _ in command_reads(script, docs, fixture)] + (fed if takes_input else []), [], takes_input and not given
     if reads_nothing(name, args):
-        searches_input = name in SEARCH_PROGRAMS and not (len(plain) > 1 or plain and any(a in ('-e', '-f', '-r', '-R') for a in args))
-        return [], [], (searches_input or name == 'tee') and not given
+        files, recursive = search_inputs(args) if name in SEARCH_PROGRAMS else ([], False)
+        silent = any(re.fullmatch(r'-[a-zA-Z]*[cqlL][a-zA-Z]*|--count|--quiet|--silent|--files-with(out)?-match(es)?', a) for a in args)
+        takes_input = name == 'tee' or name in SEARCH_PROGRAMS and not files and not recursive and not silent
+        return (fed if takes_input else []), [], takes_input and not given
     if name not in READ_PROGRAMS:
         # a script or interpreter: what its arguments name anywhere, and it may read what is piped to it
-        found = [d for d in docs if any(names(d, a, fixture) for a in args) or any(names(d, f, fixture, whole=True) for f in given)]
-        return found, [], not given
+        return [d for d in docs if d in fed or any(names(d, a, fixture) for a in args)], [], not given
     if name == 'sed' and any(re.fullmatch(r'-[a-zA-Z]*i.*|--in-place.*', a) for a in args):
         return [], [], False
     files = operands(name, args)[0]
-    source = [f for f in files if f != '-'] or given
+    source = [f for f in files if f != '-']
+    takes_input = not source or '-' in files
+    source += given if takes_input else []
     found = [d for d in docs if any(names(d, f, fixture, whole=True) for f in source)]
-    return found, source, not given and (not source or '-' in files)
+    return found, source, takes_input and not given
 
 
 def pipe_reads(parsed, docs, fixture):
@@ -307,7 +364,7 @@ def pipe_reads(parsed, docs, fixture):
     bat, less, more, tac; head; sed -n with one range and one file), or cat, nl or bat of one file piped to head or to
     sed -n with one range. Any other way of handing a document to a program that may print it is a read of unknown
     extent."""
-    if len(parsed) == 1 and shell_script(*parsed[0][:2]) is not None:
+    if len(parsed) == 1 and shell_script(*parsed[0][:2]) is not None and not any(op == '<' for op, _ in parsed[0][2]):
         return command_reads(shell_script(*parsed[0][:2]), docs, fixture)
     found, sources, k = [], [], len(parsed)
     while k > 0:
@@ -319,7 +376,7 @@ def pipe_reads(parsed, docs, fixture):
     shown = parsed[k:]
     name, args = shown[0][:2]
     sure = name in READ_PROGRAMS and operands(name, args)[2]
-    whole = name in WHOLE_PROGRAMS and not (name == 'bat' and any(a.startswith(('-r', '--line-range')) for a in args))
+    whole = name in WHOLE_PROGRAMS
     one_file = len(sources[0]) == 1 and len(found) == 1  # a line range of several files printed together says nothing of each
     extent = None
     if sure and len(shown) == 1:
@@ -329,7 +386,7 @@ def pipe_reads(parsed, docs, fixture):
             extent = line_range(name, args) if one_file else None
         elif whole:
             extent = WHOLE
-    elif sure and len(shown) == 2 and whole and name != 'tac' and one_file and shown[1][0] in ('head', 'sed'):
+    elif sure and len(shown) == 2 and name in ('cat', 'nl', 'bat') and one_file and shown[1][0] in ('head', 'sed'):
         files, _, known = operands(*shown[1][:2])
         if known and not files and not any(op == '<' for op, _ in shown[1][2]):
             extent = line_range(*shown[1][:2])  # cat A | head -40; nl A | sed -n 1,40p
@@ -339,7 +396,8 @@ def pipe_reads(parsed, docs, fixture):
 def command_reads(command, docs, fixture=''):
     """(document, range) for each document a shell command reads; range is (first, last) in lines, or None when the
     command reads it to an extent this cannot tell. The command is split as a shell would: quoted text and comments are
-    not taken for commands, and a quoted * is not a pattern. In a pipe, what reaches the agent starts at the last stage
+    not taken for commands, and a quoted * is not a pattern; inside a subshell, a group, a command substitution or a
+    compound command that is piped on, every read is of unknown extent. In a pipe, what reaches the agent starts at the last stage
     that takes nothing from the pipe (it has files of its own, an input redirect, or no use for input): what was piped
     into that stage is never shown. A document counts where it is one whole file argument of a program that prints
     files, or that program's input; an option's value and the expression sed or awk runs are not files. Whole reads
@@ -357,24 +415,38 @@ def command_reads(command, docs, fixture=''):
         counted = any(program(words)[0] == 'wc' for stage, last, later in fed for words, _ in later)
         if name and not to_file and not counted and name not in READ_PROGRAMS and not reads_nothing(name, args):
             out += [(d, None) for d in docs if names(d, text.group('body'), fixture)]
-    commands = shell_commands(HEREDOC.sub(lambda m: m.group('line'), command))
+    for inner in SUBSTITUTION.finditer(command):
+        # $(...) and `...` run wherever they stand, inside double quotes too; what they print may or may not be shown
+        out += [(d, None) for d, _ in command_reads(inner.group(1) or inner.group(2) or '', docs, fixture)]
+    notes = []
+    commands = shell_commands(HEREDOC.sub(lambda m: m.group('line'), command), notes)
+    firsts = [stages[0][0][0] if stages[0][0] else '' for stages in commands]
+    # the end of a compound command (fi, done, esac, }) that is piped on or sent to a file: the same holds for all before it
+    closed = max((k for k, stages in enumerate(commands) if firsts[k] in CLOSERS and (len(stages) > 1 or stages[0][1])), default=-1)
+    braces = 0
     for index, stages in enumerate(commands):
-        name, args = program(stages[0][0])
-        if name == 'for' and len(args) > 2 and args[1] == 'in':
-            # for f in A B; do cat "$f"; done reads A and B if a program that reads is given the variable later in the command
-            found = [d for d in docs if any(names(d, a, fixture, whole=True) for a in args[2:])]
-            uses = [program(s[0][0]) for s in commands[index + 1:] if any(re.search(r'\$\{?' + re.escape(args[0]) + r'\b', w) for w in s[0][0])]
-            if found and any(n and not reads_nothing(n, a) for n, a in uses):
-                out += [(d, None) for d in found]
-            continue
-        if any(op == '>' for op, _ in stages[-1][1]):
-            continue  # what the command prints goes to a file
-        parsed = [(*program(words), redirects) for words, redirects in stages]
-        counts = [k for k, stage in enumerate(parsed) if k and stage[0] == 'wc']
-        parsed = parsed[counts[-1] + 1:] if counts else parsed  # only a count of what came before it comes back
-        if parsed:
-            out += pipe_reads(parsed, docs, fixture)
+        braces = max(braces + (firsts[index] == '{') - (firsts[index] == '}'), 0)
+        mine = command_line_reads(commands, index, docs, fixture)
+        # in a subshell, a group or a command substitution, what a command shows may be cut down outside it
+        out += [(d, None) for d, _ in mine] if notes[index] or braces or index < closed else mine
     return out
+
+
+def command_line_reads(commands, index, docs, fixture):
+    """(document, range) for one command of a shell line; the others are looked at only for a loop's body."""
+    stages = commands[index]
+    name, args = program(stages[0][0])
+    if name == 'for' and len(args) > 2 and args[1] == 'in':
+        # for f in A B; do cat "$f"; done reads A and B if a program that reads is given the variable later in the command
+        found = [d for d in docs if any(names(d, a, fixture, whole=True) for a in args[2:])]
+        uses = [program(s[0][0]) for s in commands[index + 1:] if any(re.search(r'\$\{?' + re.escape(args[0]) + r'\b', w) for w in s[0][0])]
+        return [(d, None) for d in found] if found and any(n and not reads_nothing(n, a) for n, a in uses) else []
+    if any(op == '>' for op, _ in stages[-1][1]):
+        return []  # what the command prints goes to a file
+    parsed = [(*program(words), redirects) for words, redirects in stages]
+    counts = [k for k, stage in enumerate(parsed) if k and stage[0] == 'wc']
+    parsed = parsed[counts[-1] + 1:] if counts else parsed  # only a count of what came before it comes back
+    return pipe_reads(parsed, docs, fixture) if parsed else []
 
 
 def copilot_reads(share, docs, fixture=''):
@@ -385,7 +457,7 @@ def copilot_reads(share, docs, fixture=''):
         if not tool:
             continue
         head = section[tool.end():].split('<details>', 1)[0]
-        given = '\n'.join(re.findall(r'(?m)^`(.+)`\s*$', head))
+        given = '\n'.join(re.findall(r'(?m)^`(?!`)(.+)`\s*$', head))
         if tool.group(1) == 'view':
             shown = re.search(r'<summary>(\d+) lines</summary>', section)
             lines = re.search(r'\(lines (\d+)-(\d+)\)', head) or re.search(r'"view_range":\s*\[\s*(\d+),\s*(-?\d+)', section)

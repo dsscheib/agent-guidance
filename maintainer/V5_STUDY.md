@@ -1,6 +1,6 @@
 # Version 5 study: good results from coding agents on a credit budget
 
-Draft of 2026-12-08. Independent reviews found faults that this version addresses (DOC-190 to DOC-194). Figures cite the
+Draft of 2026-12-08. Independent reviews found faults that this version addresses (DOC-190 to DOC-195). Figures cite the
 entry of the change record in [MAINTAINING.md](../MAINTAINING.md) (`DOC-n`) that records the batch; the real project's
 scorecard and inputs are kept with its runs, outside the repository.
 
@@ -31,8 +31,9 @@ Six terms the findings use, with the detail under "What was tested":
 - **A pass.** Every check of the task that gates held. Most look at the finished project; some look at what the agent
   did or reported during the run. A few checks are reported without gating. After review, two checks of the first set
   were waived on fully specified requests. Three checks of the harder set were waived when its first stage was
-  rescored after review (DOC-157); the figures here come from the revised set that replaced that scoring, frozen
-  before the later stages (DOC-160).
+  rescored after review (DOC-157); the figures here come from the revised set that replaced that scoring: the
+  saved runs of the first two stages were scored again against it, and every later stage was planned against it
+  (DOC-160).
 - **The four-run rule.** A difference of fewer than four runs of thirty is not called a difference. The rule was fixed
   before the harder set ran.
 - **Sol, Terra, Luna.** OpenAI's GPT-6 models from most to least expensive. Haiku is the cheapest Claude model and
@@ -97,7 +98,7 @@ Six terms the findings use, with the detail under "What was tested":
    least 95 percent of its lines) in 988 of 992 and a plan handed to a fresh session in 195 of 195. The count classifies
    the text of tool calls, so it can err both ways. Where two runs of one task differed in
    whether they opened a short document, opening it showed no advantage. Long reference files on the real project were
-   mostly left unopened (DOC-189 to DOC-194).
+   mostly left unopened (DOC-189 to DOC-195).
 
 Findings 2 and 7 do not measure the same thing, and we do not average them. On the task sets, with a plan and a
 stand-in owner's replies, the cheapest GPT model passed as often as Sol (28 of 30 each; Neon passed all 30). The real
@@ -244,8 +245,8 @@ Fusion's High level passed 3 of 6 new builds at 58.8 credits a run. Routed model
 until the end of 2026.
 
 Neon, which passed all 30 runs on Antigravity where no cost could be read, was tried at medium effort on three of the
-changes to existing code, one run each, to see what an arm would cost on Copilot (CLI 1.0.123; the arms above ran on
-1.0.121). All three passed, as Sol's had, at 147.7 credits against Sol's 39.6 on the same three runs, 3.73 times as
+changes to existing code, picked to span what Sol had cost on them (6.2 to 23.0 credits a run), one run each, to see
+what an arm would cost on Copilot (CLI 1.0.123; the arms above ran on 1.0.121). All three passed, as Sol's had, at 147.7 credits against Sol's 39.6 on the same three runs, 3.73 times as
 much, in about three times the time. If that ratio held on the other tasks, which three runs cannot show, Sol's 620.2
 credits for thirty runs would become about 2,300. The arm was not run: Neon has three pilot passes on Copilot and no
 full-arm result (DOC-193).
@@ -365,10 +366,10 @@ does not. "Whole" means the recorded reads covered at least 95 percent of the do
 the whole run, so the count does not say what was opened before the first edit. The counter classifies the text of each
 call, so it can count a read that did not happen and miss one that did. Two details: Copilot's file view reports how
 many non-blank lines it returned, which is what gets compared there, and only Codex's record shows when a file was
-missing. Five reviews found commands the counter classed wrongly. With the first three fixed, the class of a document
-changed in 12 of the 1,112 runs; the two later repairs changed none. Since the last one, a whole read or a line range
-is given only for a short list of command shapes, and any other command that hands a document to a program that may
-print it counts as a read of unknown extent (DOC-189 to DOC-194).
+missing. Six reviews found commands the counter classed wrongly. With the first three fixed, the class of a document
+changed in 12 of the 1,112 runs; the three later repairs changed none. A whole read or a line range is now given only
+for a short list of command shapes with options the counter knows, outside any subshell or group, and any other
+command that hands a document to a program that may print it counts as a read of unknown extent (DOC-189 to DOC-195).
 
 On the harder task set, six batches on Codex, Copilot and Claude Code, 1,112 runs with a record (the 60 Antigravity
 runs kept none):
