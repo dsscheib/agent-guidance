@@ -1,56 +1,73 @@
 # Working with a coding agent: one page
 
-For the engineer who writes the request. It is drawn from [our December 2026 study](../maintainer/V5_STUDY.md) of
-1,840 scored runs on four command-line agents and 31 builds on one real project. The owner in most of those runs was a
-model standing in for a person, the task sets were small, and a gap of fewer than four passes in thirty was not counted
-as a difference. Treat this as a starting point to try, not a rule.
+For the engineer who writes the request. It is drawn from [our December 2026 study](../maintainer/V5_STUDY.md): 1,840
+scored runs on four command-line agents, and 31 builds on one real project. Three limits apply to all of it. Where an
+owner replied in the task-set runs, a model played the owner; no person was tested there. The tasks were fifteen, each
+one session's work. A gap of fewer than four passes in thirty was not counted as a difference. Treat this as a
+starting point to try, not a rule.
 
 ## The habit
 
-1. **Pick the model by the job, not by habit.** For a change to existing code, start one step below the top model.
-   For a new build, use the top model. The table below has a starting point per tool.
-2. **Below the top model, ask for a written plan first.** It matters most for a new build and for the cheapest GPT
-   model. Skip it with the top model: there the same conversation left results unchanged at about twice the cost, and
-   on the real project it cost more than doing the small task.
-3. **Read the plan itself and reply once with whatever you notice.** This is the step that paid. With it, the cheapest
-   GPT model passed 28 of 30, as many as the top model alone, at about a fifth of the builder's credits. On Copilot a
-   reply was about a hundred words, and one reply was usually enough. A plan nobody answers is not this habit: the
-   cheapest Claude model passed fewer that way (14 of 30 against 20 alone).
-4. **Do not rely on the agent's questions or its closing message.** Answering only what the plan asked added nothing
-   (18 of 30 with and without the answers), and replying to the closing message alone gave 17. A reviewer found that
-   most of what the plans got wrong was written in neither the message nor the plan: you find it by noticing what is
-   missing.
-5. **Run the result yourself, early.** On the real project an automatic judge passed 27 builds and 9 of them worked
+1. **Pick the model by the job.** On Codex and Copilot, try a change to existing code one step below the top model:
+   on Codex, Terra at low effort passed every such change, as Sol did. For a new build from a short request, with no
+   planning exchange, start with the top model.
+2. **With a cheaper model, ask for a written plan, read it, and reply with whatever you notice.** This is where a gain
+   showed. Luna, the cheapest GPT model, went from 14 of 30 to 28 on Codex with up to three replies, and from 18 to 27
+   on Copilot with exactly one. Copilot's Fusion Standard went from 24 to 28 with one. On Copilot both then passed 4 of
+   6 new builds, as many as Sol alone. It did not show for the others: Terra went from 26 to 28 and Haiku from 20 to
+   22, inside the margin, and Sol stayed at 28 at about twice the builder's cost.
+3. **Know what that reply was.** The reader saw the plan files and could raise anything. It was a model with the
+   reference solution in front of it, told not to hand over code or design. Reviewers judged that what it leaked
+   changed no result, and that most of its corrections were raised unasked (357 of 626). On Copilot its reply had a
+   median of about 110 words. Off Copilot, where up to three replies were allowed, the plan was settled after the
+   first in 151 of 180 conversations, so one reply is worth trying first. What a person's reply is worth was not
+   measured.
+4. **Do not count on the agent's questions or its closing message to carry it.** For Luna on Codex, answers to the
+   plan's own questions added nothing (18 of 30 with and without them). For Haiku they did (14 to 22, against 20 with
+   no plan at all). On Copilot, a reader who saw only Luna's closing message and was told to add nothing beyond it gave
+   17, against 18 with no plan. A reviewer found that most of what the plans got wrong was written in neither the
+   message nor the plan files.
+5. **Run the result yourself, early.** On the real project an automatic judge passed 27 builds, and 9 of them worked
    when the owner tried them. A design nobody has run is a guess, however well it is argued.
 6. **Before a build that leans on a document or a plan, ask the agent what it took from it and what it will do because
    of it.** This is the owner's own practice. The study did not test it.
 
+Size the process to the job. On the real project each planning conversation with Sol cost more than Sol doing the
+task alone (about 45, 84 and 79 credits against 31, 45 and 58). What the planning was worth there was not measured.
+
 ## A starting model per tool
 
-Passes are of 30 runs on fifteen tasks (twelve changes to existing code, three new builds), from short requests.
-Credits per pass are in cents of Copilot's AI credits: metered on Copilot, projected from token counts elsewhere.
+Passes are of 30 runs on the fifteen tasks (twelve changes to existing code, three new builds) unless a line says
+otherwise. Credits per pass are an arm's credits over its passes across that whole mix, failed runs included, in cents
+of Copilot's AI credits: metered on Copilot, projected from token counts elsewhere.
 
 | Tool | Changes to existing code | New builds | What the runs showed |
 |---|---|---|---|
-| Codex | Terra, low effort | Sol, medium effort | Terra passed every change and 26 of 30 overall at 7.0 credits per pass; Sol 28 at 23.9. On new builds Sol passed 9 of 12 runs and Terra 3 of 12 |
-| Copilot CLI | Terra, low effort; or Luna, low effort, with the plan and your reply | Sol, medium effort | Terra 25 at 9.9; Luna with a plan and one reply 27 at 3.7 (18 alone); Sol 28 at 22.2 |
-| Claude Code | Opus, medium effort, where the work must pass | Opus, medium effort | Opus 14 of 15 at 69.8; Sonnet 23 at 21.7; Haiku at low effort 20 at 3.2. Opus passed every change; Sonnet and Haiku did not. The plan and reply showed no gain for Haiku |
+| Codex | Terra, low effort | Sol, medium effort, from a short request. Or Luna, low effort, with the plan and your reply | Sol 28 at 23.9. Terra 26 at 7.0, every change passed. Luna with the plan and replies 28. New builds, two stages of the same three tasks pooled: Sol 9 of 12, Terra 3 of 12 |
+| Copilot CLI | Terra, low effort. Or Luna, low effort, with the plan and your reply | Sol, medium effort, from a short request. Or Luna or Fusion Standard with the plan and your reply | Sol 28 at 22.2. Terra 25 at 9.9. Luna with the plan and one reply 27, and 18 alone. Fusion Standard with the plan and one reply 28 at 14.6. New builds: 4 of 6 for Sol and for each of the two plan arms, 1 of 6 for Terra |
+| Claude Code | Opus, medium effort | Opus, medium effort | Opus ran once per task: 12 of 12 changes and 2 of 3 new builds, at 69.8. Sonnet 23 at 21.7 and Haiku at low effort 20 at 3.2; neither passed every change |
 | Antigravity | Neon, medium effort | Neon, medium effort | Neon 30 of 30. Its cost could not be read there; on three Copilot runs it cost 3.7 times what Sol did |
 
-Lowest cost that held up: Luna at low effort with the habit above, on Codex and Copilot. Alone it passed 14 and 18 of
-30, so do not use it without the plan and your reply.
+What Luna with the plan costs depends on who replies. The builder alone came to 4.6 credits per pass on Codex and 3.7
+on Copilot. With a model writing the reply it was 14.7 and 7.1. A person's reply costs no credits, and the person's
+time is not priced here. Terra alone, at 7.0 on Codex, needs no reply. Luna without the plan and the reply passed 14
+and 18 of 30.
 
-Going above Sol: these runs do not show that it pays, or which model to pick. Opus (14 of 15) and Neon (30 of 30) did
-not differ from Sol (28 of 30) by the four-run rule. Opus cost about three times Sol's projected credits per pass, and
-Neon 3.7 times Sol's metered credits on three runs. Sol failed only on new builds, six runs an arm, so these tasks
-leave little room to show a better model, and neither Opus nor Neon ran on the real project.
+Going above Sol: these runs do not show that it pays, or which model to pick. Neon's 30 on Antigravity and Sol's 28 on
+Codex are inside the margin, on different tools. Opus ran 15 times, too few for the four-run rule. Opus cost about
+three times Sol's projected credits per pass, and Neon 3.7 times Sol's metered credits on three runs. Sol failed only
+on new builds, six runs an arm, so these tasks leave little room to show a better model, and neither Opus nor Neon ran
+on the real project.
 
 ## What did not pay
 
-- **A top model planning for a cheap one, reviewing it, or delegating to it.** Each cost from about what the top model
-  costs alone to twice that per pass, and none passed more often by the four-run rule.
-- **Copilot's Fusion High.** It passed 3 of 6 new builds at 58.8 credits a run. Fusion Standard with a plan and one
-  reply matched Sol (28 of 30) at 14.6 credits per pass.
-- **More guidance files.** With no guidance file, a short notes file and this full package, results were within two
-  passes of thirty on both models tried. The package is for keeping a project's documents, checks and decisions
-  current over months, which those runs did not measure.
+- **A top model planning for a cheap one, reviewing it, or delegating to it.** Sol alone passed 28 at 23.9 credits per
+  pass. Sol delegating to Terra passed 30 at 49.6. Sol reviewing Terra passed 27 at 25.2, where Terra alone passed 26
+  at 7.0. Sol planning for Luna passed 16 to 26 at 19.1 to 24.4, where Luna planning for itself passed up to 28 at
+  4.6. None passed more often than Sol alone by the four-run rule.
+- **Copilot's Fusion High, on new builds.** It passed 3 of 6 at 58.8 credits a run. Sol alone passed 4 of 6 at 48.4 a
+  run, and Luna with the plan and one reply 4 of 6 at 7.8 a run for the builder. Routed models were billed at 0.70 of
+  the pinned rate until the end of 2026.
+- **More guidance files.** With no guidance file, a short notes file and this full package, Terra and Haiku each
+  stayed within two passes of thirty on the fifteen tasks. The package is for keeping a project's documents, checks
+  and decisions current over months, which those runs did not measure.
