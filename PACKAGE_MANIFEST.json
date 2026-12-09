@@ -71,6 +71,7 @@
     "ui-design": "Feature: on-demand ui-design specialist craft skill (includes docs/UI.md)",
     "stack-go": "Feature: server-rendered web profile for Go",
     "stack-rust": "Feature: server-rendered web profile for Rust",
+    "stack-react-native": "Feature: mobile app profile for React Native + Expo",
     "embedded": "Feature: embedded firmware and hardware profile"
   },
   "tiers": {
@@ -117,6 +118,9 @@
     ],
     "stack-rust": [
       "stack-rust"
+    ],
+    "stack-react-native": [
+      "stack-react-native"
     ],
     "embedded": [
       "embedded"
@@ -165,7 +169,7 @@
       },
       {
         "module": "design",
-        "row": "| Architecture, public boundaries (service/library APIs, schemas, file formats), domain terms, invariants, lifecycles | [DESIGN_DOC](DESIGN_DOC.md) | DESIGN_DOC (+ migration for schema changes; internal helpers & CLI flags/formats stay out) |"
+        "row": "| Architecture, public boundaries (APIs, schemas, formats), domain terms, invariants, lifecycles | [DESIGN_DOC](DESIGN_DOC.md) | DESIGN_DOC (+ migration for schema changes; internal helpers & CLI flags/formats stay out) |"
       },
       {
         "module": "design",
@@ -203,15 +207,19 @@
     "routing_notes": [
       {
         "module": "stack-go",
-        "row": "Go web stack: [profile](profiles/SERVER_RENDERED_WEB_GO.md)."
+        "row": "Go: [profile](profiles/SERVER_RENDERED_WEB_GO.md)."
       },
       {
         "module": "stack-rust",
-        "row": "Rust web stack: [profile](profiles/SERVER_RENDERED_WEB_RUST.md)."
+        "row": "Rust: [profile](profiles/SERVER_RENDERED_WEB_RUST.md)."
+      },
+      {
+        "module": "stack-react-native",
+        "row": "React Native: [profile](profiles/MOBILE_REACT_NATIVE_EXPO.md)."
       },
       {
         "module": "embedded",
-        "row": "Embedded firmware and hardware: [profile](profiles/EMBEDDED_FIRMWARE.md)."
+        "row": "Embedded: [profile](profiles/EMBEDDED_FIRMWARE.md)."
       }
     ],
     "procedures": [
@@ -279,7 +287,7 @@
       "kind": "entry",
       "module": "core",
       "bytes": 6936,
-      "sha256": "d213156c107031f9db282be27b4e677422ac7657090c0cae41b477a67c092edc"
+      "sha256": "dbe300ab3044173b0aff146902582376a88f30d0345d48d97fe0c7219761e849"
     },
     {
       "path": "CLAUDE.md",
@@ -442,6 +450,13 @@
       "module": "stack-rust",
       "bytes": 1265,
       "sha256": "225f332d23be368e7063aff8d4ed190fc3545f3dd0f6008135ae59ac7e6c7d5d"
+    },
+    {
+      "path": "profiles/MOBILE_REACT_NATIVE_EXPO.md",
+      "kind": "profile",
+      "module": "stack-react-native",
+      "bytes": 1687,
+      "sha256": "dd5c9cc198b6663ad0e4b2debb84ac8258e878826754735e12edccdaf2323b42"
     },
     {
       "path": "profiles/EMBEDDED_FIRMWARE.md",

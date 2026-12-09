@@ -31,7 +31,7 @@ Start every task by reading [PROJECT_PROFILE.md](PROJECT_PROFILE.md). If placeho
 |---|---|---|
 | Any behavior | [PROJECT_PROFILE](PROJECT_PROFILE.md) (Command inventory) | Tests for changed behavior; run `python3 scripts/verify.py --verify` |
 | What users run or see (CLI options, usage, output formats) | [README](README.md) | README usage in the same change (never UAT steps) |
-| Architecture, public boundaries (service/library APIs, schemas, file formats), domain terms, invariants, lifecycles | [DESIGN_DOC](DESIGN_DOC.md) | DESIGN_DOC (+ migration for schema changes; internal helpers & CLI flags/formats stay out) |
+| Architecture, public boundaries (APIs, schemas, formats), domain terms, invariants, lifecycles | [DESIGN_DOC](DESIGN_DOC.md) | DESIGN_DOC (+ migration for schema changes; internal helpers & CLI flags/formats stay out) |
 | Durable architecture or dependency decision | [DESIGN_DOC](DESIGN_DOC.md) | New ADR from [the template](docs/decisions/ADR_TEMPLATE.md) |
 | Deployment, backups, jobs, recovery, secrets, or automation | [docs/RUNBOOKS](docs/RUNBOOKS.md) | docs/RUNBOOKS |
 | A release or review deployment | [docs/RUNBOOKS](docs/RUNBOOKS.md) | One short entry in [docs/RELEASE_NOTES](docs/RELEASE_NOTES.md) |
@@ -41,7 +41,7 @@ Start every task by reading [PROJECT_PROFILE.md](PROJECT_PROFILE.md). If placeho
 | Ticket traceability or approving/merging/accepting work | [docs/ENTERPRISE](docs/ENTERPRISE.md) | Ticket ID in commits and PR; named role decides |
 | Anything unresolved in touched scope (decisions, gaps, defects, blockers) | [docs/OPEN_WORK](docs/OPEN_WORK.md) | Update docs/OPEN_WORK in place |
 
-Go web stack: [profile](profiles/SERVER_RENDERED_WEB_GO.md). Rust web stack: [profile](profiles/SERVER_RENDERED_WEB_RUST.md). Embedded firmware and hardware: [profile](profiles/EMBEDDED_FIRMWARE.md).
+Go: [profile](profiles/SERVER_RENDERED_WEB_GO.md). Rust: [profile](profiles/SERVER_RENDERED_WEB_RUST.md). React Native: [profile](profiles/MOBILE_REACT_NATIVE_EXPO.md). Embedded: [profile](profiles/EMBEDDED_FIRMWARE.md).
 <!-- end generated: routing -->
 
 <!-- generated: procedures; rows in PACKAGE_MANIFEST.json -->
