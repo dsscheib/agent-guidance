@@ -47,6 +47,8 @@ Known faults, left unfixed (found by the ninth review, DOC-197). The saved runs 
 - An option that changes what is printed or which lines come out keeps an exact range (sed --debug -n 2p A;
   cat -s A | sed -n 5p).
 - A file pattern that matches a document at the top of the tree (READM?.md) is not followed.
+The list is not complete. The tenth review added two: cat A &>/dev/null counts as a whole read though nothing is shown,
+and cat /dev/stdin < A counts no read though A is printed.
 """
 import argparse, collections, json, os, re, statistics, subprocess, sys
 from pathlib import Path
@@ -458,9 +460,9 @@ def command_reads(command, docs, fixture=''):
     compound command that is piped on, every read is of unknown extent. In a pipe, what reaches the agent starts at the last stage
     that takes nothing from the pipe (it has files of its own, an input redirect, or no use for input): what was piped
     into that stage is never shown. A document counts where it is one whole file argument of a program that prints
-    files, or that program's input; an option's value and the expression sed or awk runs are not files. Whole reads
-    and line ranges are given only for the few shapes pipe_reads lists; every other such command reads to an unknown
-    extent. A search, a listing, an echo, a file operation, a patch, a command whose output goes to a file and a pipe
+    files, or that program's input; an option's value and the expression sed or awk runs are not files. The aim is
+    that whole reads and line ranges are given only for the few shapes pipe_reads lists and every other such command
+    reads to an unknown extent; it is not kept in every case (the module's docstring lists known faults). A search, a listing, an echo, a file operation, a patch, a command whose output goes to a file and a pipe
     that ends in a count read nothing. Any other program (a script, an interpreter) may read what it is given, what is
     piped to it, or what the text fed to it names, to an unknown extent."""
     out = []
