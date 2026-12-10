@@ -100,10 +100,12 @@ PROVENANCE_FILES = {GUIDANCE_FILE, LEGACY_MANIFEST, 'docs/guidance-provenance.js
 # The notes tier: a project's facts as a short plain AGENTS.md and nothing else, with no package rules behind it. The
 # maintainer harness renders its notes arm with the renderer below (maintainer/run_scenario.py imports it from here), so
 # the file the tier ships is the format that was tested. Labels read as a maintainer would write them; the sections group
-# what PROJECT_PROFILE.md spreads over several tables, and every row names the profile placeholder it stands for, which is
-# how a notes file is carried into the profile when a project moves to a package tier.
+# what PROJECT_PROFILE.md spreads over several tables, and every row names the profile placeholder it stands for, so the
+# notes ask the profile's own questions. A notes file is never parsed: when a project moves to a package tier, the file
+# is moved whole to NOTES.md and the project moves its values into the profile itself.
 NOTES_TIER = NOTES_MODULE = 'notes'
 NOTES_FILE = 'AGENTS.md'
+NOTES_MOVED_FILE = 'NOTES.md'
 NOTES_POINTER = ('CLAUDE.md', '@AGENTS.md\n')
 NOTES_TITLE = '# Project notes'
 NOTES_INTRO = ('How this project works: its commands, how to use git here, what is in and out of scope, and what is still '
@@ -161,14 +163,7 @@ NOTES_ENVIRONMENT_KEYS = ('DEV_ENVIRONMENT', 'TEST_ENVIRONMENT', 'BUILD_ENVIRONM
 # The lines of the notes tier's file: what an agent needs before it changes anything, in the table's order.
 NOTES_TIER_KEYS = ('PROJECT_NAME_AND_PURPOSE', 'SCOPE', 'TECHNOLOGY_STACK', 'INSTALL_COMMAND', 'RUN_COMMAND', 'TEST_COMMAND',
                    'AGENT_MAY_COMMIT', 'BRANCH_POLICY', 'AGENT_REMOTE_POLICY')
-NOTES_CARRY_HEADING = '## Notes carried over from the notes tier'
-NOTES_CARRY_INTRO = ('Lines of the former notes file that match no field of this profile. '
-                     'Move each into the field it belongs to, or delete it.')
-NOTES_CARRY_PATHS = ('PROJECT_PROFILE.md', 'docs/ENTERPRISE.md')  # the files whose placeholders a notes file fills
-NOTES_BULLET = re.compile(r'^[-*+] +([^:\n]+?) *: *(.*)$')
-NOTES_HEADING = re.compile(r'^ {0,3}#{1,6} +(.*?) *$')
-NOTES_ENVIRONMENT = re.compile(r'^(.*?) +\(environment: (.*)\)$')
-PLACEHOLDER_KEY = re.compile(r'\{\{([^}:]+)(?::[^}]*)?\}\}')
+NOTES_PROFILE_PATHS = ('PROJECT_PROFILE.md', 'docs/ENTERPRISE.md')  # the files whose placeholders the notes table must use
 
 
 def load_json_file(path):
@@ -979,193 +974,98 @@ def notes_files(manifest, tools):
     return files
 
 
-def notes_row(label):
-    """The row (key, label, where it runs) of NOTES_SECTIONS that label names, or None for a label that is the project's own."""
-    for _, rows in NOTES_SECTIONS:
-        for row in rows:
-            if row[1].lower() == label.strip().lower():
-                return row
-    return None
+def notes_agents_fate(target, record, force, package_agents=None):
+    """What installing a package tier does with the AGENTS.md of a notes install, decided from whole files and the install
+    record, never from what the file says:
+
+    'absent'   there is none, so the package's is written;
+    'keep'     it is the project's own (the notes installer skipped it, or the record does not say it wrote it): left
+               byte for byte as it is, no table in it regenerated, unless --force;
+    'replace'  it is the notes template, untouched, so it holds nothing of the project's and the package's replaces it;
+    'current'  it is already the package's AGENTS.md (package_agents, as bytes): an earlier run got that far;
+    'move'     it holds the project's notes: they are moved, byte for byte, to NOTES.md before the package's is written."""
+    path = target / NOTES_FILE
+    if not path.is_file():
+        return 'absent'
+    if not (force or NOTES_FILE in notes_created(record)):
+        return 'keep'
+    raw = path.read_bytes()
+    if raw == notes_template().encode():
+        return 'replace'
+    if package_agents is not None and raw == package_agents:
+        return 'current'
+    return 'move'
 
 
-def notes_key(label):
-    """(profile key, key naming where it runs) for a label of the section table, or for the renderer's own label of a key
-    the table does not know. None for a label that is the project's own."""
-    label = label.strip()
-    row = notes_row(label)
-    if row:
-        return row[0], (row[2] if len(row) > 2 else None)
-    key = label.upper().replace(' ', '_')
-    if re.fullmatch(r'[A-Z][A-Z0-9_]*', key) and key.replace('_', ' ').capitalize() == label:
-        return key, None
-    return None
+def notes_moved_state(target):
+    """'none' when there is no NOTES.md; 'copy' when it is a byte for byte copy of the notes AGENTS.md, which is what a run
+    that died after the move leaves; 'other' for anything else, which a move must never overwrite."""
+    moved, notes = target / NOTES_MOVED_FILE, target / NOTES_FILE
+    if not os.path.lexists(moved):
+        return 'none'
+    if moved.is_symlink() or not moved.is_file() or not notes.is_file() or moved.read_bytes() != notes.read_bytes():
+        return 'other'
+    return 'copy'
 
 
-def notes_scaffolding():
-    """The lines of a notes file that say nothing the project wrote: what the notes tier itself writes (its title, intro and
-    every line of its template, placeholders included) and the headings of the notes format. Every other line is the project's."""
-    template = {line.strip() for line in notes_template().splitlines() if line.strip()}
-    return template | {NOTES_TITLE, NOTES_INTRO, '## Other notes', *(f'## {title}' for title, _ in NOTES_SECTIONS)}
+def notes_in_the_way(target):
+    """The refusal for a NOTES.md that is not a copy of the notes: the project's own file is never overwritten."""
+    return (f'{target / NOTES_MOVED_FILE} already exists, and the notes in {NOTES_FILE} would be moved there. Rename or move '
+            f'your {NOTES_MOVED_FILE} first, then run the install again; nothing was written.')
 
 
-def parse_notes(text):
-    """Split a notes file into items, in order.
-
-    An item holds the lines it came from and, when it is a filled `- Label: value` line whose label maps to a profile key
-    through the section table, that key and value (and, for a command, the environment the line names). A heading that is
-    not the format's own is an item of its own, with no lines (`heading` is set), so that it is kept even with nothing under
-    it. Everything else is one item per line. Only the notes_scaffolding() lines are not items; a field whose value is
-    empty or still a placeholder, but is not one of them, is the project's own line and stays one."""
-    scaffolding = notes_scaffolding()
-    lines, items, section, fence, i = text.splitlines(), [], None, '', 0
-    while i < len(lines):
-        start, line, i = i, lines[i], i + 1
-        if fence:
-            items.append({'section': section, 'lines': [line]})
-            if re.fullmatch(rf' {{0,3}}{re.escape(fence[0])}{{{len(fence)},}} *', line):
-                fence = ''
-            continue
-        fence = opening_fence(line)
-        if fence:
-            items.append({'section': section, 'lines': [line]})
-            continue
-        heading = NOTES_HEADING.match(line)
-        if heading:
-            if line.strip() != NOTES_TITLE:
-                section = heading[1]
-            if line.strip() not in scaffolding:
-                items.append({'section': section, 'lines': [], 'heading': line.strip()})
-            continue
-        if line.strip() in scaffolding:
-            continue
-        bullet = NOTES_BULLET.match(line)
-        mapped = notes_key(bullet[1]) if bullet else None
-        if not mapped:
-            items.append({'section': section, 'lines': [line]})
-            continue
-        value = bullet[2]
-        while i < len(lines) and lines[i].strip() and lines[i][0] in ' \t':  # an indented line continues the value
-            value, i = value + ' ' + lines[i].strip(), i + 1
-        value = value.strip()
-        if not value or PLACEHOLDER.fullmatch(value):  # no value to place, so the line itself is kept
-            items.append({'section': section, 'lines': lines[start:i]})
-            continue
-        key, where = mapped
-        env = NOTES_ENVIRONMENT.match(value) if where else None
-        items.append({'section': section, 'lines': lines[start:i], 'label': bullet[1].strip(), 'key': key,
-                      'value': env[1] if env else value, 'env': (where, env[2]) if env else None})
-    return items
+def move_notes_aside(source, dest):
+    """The first half of the move: the notes go, byte for byte, to dest, which must not exist (a name taken in the meantime
+    is refused, not overwritten). The install replaces the original with the package's AGENTS.md as its last write, so at
+    every moment the notes are in at least one of the two files."""
+    with open(dest, 'xb') as out:
+        out.write(source.read_bytes())
 
 
-def carry_notes(items, texts):
-    """Fill the placeholders of texts ({path: text}) from the items of a parsed notes file.
-
-    Returns (texts, carried, kept): the filled texts, the labels whose values were placed, and the (section, line) pairs
-    that have no placeholder to go to (a project's own lines and labels, or a field this tier's files lack), verbatim and
-    in order; a heading of the project's own is a pair whose line is None. A value that would clash with one already placed
-    is kept, not dropped."""
-    available = {m[1].strip() for text in texts.values() for m in PLACEHOLDER_KEY.finditer(text)}
-    fill, carried, kept = {}, [], []
-    for item in items:
-        values = {item['key']: item['value']} if item.get('key') else {}
-        if item.get('env'):
-            values[item['env'][0]] = item['env'][1]
-        if values and all(k in available and fill.get(k, v) == v for k, v in values.items()):
-            fill.update(values)
-            carried.append(item['label'])
-        else:
-            kept += [(item['section'], line) for line in item['lines']]
-            if item.get('heading'):
-                kept.append((item['section'], None))
-
-    def put(match, cell):
-        key = match[1].strip()
-        return (fill[key].replace('|', '\\|') if cell else fill[key]) if key in fill else match[0]
-
-    filled = {path: '\n'.join(PLACEHOLDER_KEY.sub(lambda m, cell=line.lstrip().startswith('|'): put(m, cell), line)
-                              for line in text.split('\n')) for path, text in texts.items()}
-    return filled, carried, kept
+def write_file_atomically(dest, data):
+    """Replace dest with data in one step: a run that dies leaves the old file or the new one, never half of one."""
+    scratch = dest.with_name(f'.{dest.name}.new')
+    try:
+        scratch.write_bytes(data)
+        os.replace(scratch, dest)
+    except BaseException:
+        scratch.unlink(missing_ok=True)
+        raise
 
 
-def kept_groups(kept):
-    """The kept pairs as consecutive [section, lines, heading] groups, with the blank lines at both ends of a group cut off.
-
-    A group has `heading` set when the notes had a heading of the project's own there, which is kept even with no line under it."""
-    groups = []
-    for title, line in kept:
-        if not groups or groups[-1][0] != title:
-            groups.append([title, [], False])
-        if line is None:
-            groups[-1][2] = True
-        else:
-            groups[-1][1].append(line)
-    for group in groups:
-        while group[1] and not group[1][0].strip():
-            group[1].pop(0)
-        while group[1] and not group[1][-1].strip():
-            group[1].pop()
-    return [g for g in groups if g[1] or g[2]]
+def notes_adoption_report(fate, dry_run, resumed, moved_exists):
+    """What the install did, or would do, with the notes AGENTS.md, as report lines."""
+    values = f'their values into PROJECT_PROFILE.md (an agent can do it), then delete {NOTES_MOVED_FILE}.'
+    if fate == 'move':
+        if not dry_run:
+            return [f'Your notes are in {NOTES_MOVED_FILE}, unchanged. Move {values}']
+        what = (f"{NOTES_MOVED_FILE} already holds your notes, unchanged; the package's {NOTES_FILE} would be installed." if resumed
+                else f"Would move {NOTES_FILE} to {NOTES_MOVED_FILE}, unchanged, and install the package's {NOTES_FILE}.")
+        return [f'{what} Afterwards move {values}']
+    if fate == 'replace':
+        return [f"Would replace {NOTES_FILE}, the untouched notes template, with the package's; there would be no {NOTES_MOVED_FILE}."
+                if dry_run else f"{NOTES_FILE} was the untouched notes template, which holds nothing of yours, so the package's "
+                                f'replaced it; there is no {NOTES_MOVED_FILE}.']
+    if fate in ('absent', 'current') and moved_exists:
+        return [f'{NOTES_MOVED_FILE} {"would be left" if dry_run else "was left"} as it is. If it holds your notes, move {values}']
+    return []
 
 
-def carried_section(kept):
-    """The "Notes carried over" section for the lines kept from a notes file, or '' when none has any content."""
-    out, fence = [], ''
-    for title, lines, _ in kept_groups(kept):
-        out += ['', f'### {title}'] if title else ['']
-        for line in lines:
-            if fence or out[-1] or line.strip():  # one blank line at most between two lines, none cut from a code block
-                out.append(line)
-            if fence:
-                fence = '' if re.fullmatch(rf' {{0,3}}{re.escape(fence[0])}{{{len(fence)},}} *', line) else fence
-            else:
-                fence = opening_fence(line)
-    if not out:
-        return ''
-    return '\n'.join([NOTES_CARRY_HEADING, '', NOTES_CARRY_INTRO, *out, *([fence] if fence else [])]) + '\n'
-
-
-def add_carried_section(profile_text, section):
-    """profile_text with the carried-over section placed before the command inventory's stage marker (or at the end)."""
-    if not section:
-        return profile_text
-    head, marker, tail = profile_text.partition(STAGE_MARKER)
-    if not marker:
-        return profile_text.rstrip('\n') + '\n\n' + section
-    return head + section + '\n' + marker + tail
-
-
-def carry_into_profile(manifest, target, copied, modules, notes_text, dry_run):
-    """Carry a notes file into the profile (and enterprise policy) this install just wrote, and say what was done.
-
-    Values go into the placeholders their labels stand for; a line with no placeholder to go to stays in the profile,
-    verbatim, under "Notes carried over", because the profile is the file every agent reads first and shares the notes'
-    directory, so a link in the line still resolves. Returns the report lines."""
-    paths = [p for p in NOTES_CARRY_PATHS if p in copied]
-    texts = {p: effective(p, packaged_text(manifest, p), manifest, set(modules)) if dry_run else (target / p).read_text()
-             for p in paths}
-    filled, carried, kept = carry_notes(parse_notes(notes_text), texts)
-    if 'PROJECT_PROFILE.md' in filled:
-        filled['PROJECT_PROFILE.md'] = add_carried_section(filled['PROJECT_PROFILE.md'], carried_section(kept))
-    if not dry_run:
-        for path, text in filled.items():
-            (target / path).write_text(text)
-    shown = []
-    for title, lines, _ in kept_groups(kept):
-        shown += [line for line in lines if line.strip()] or [f'### {title}']  # a heading with nothing under it is a line too
-    report = [f"{'Would replace' if dry_run else 'Replaced'} the notes {NOTES_FILE} with the package's. "
-              f"{'Would carry' if dry_run else 'Carried'} {len(carried)} notes value(s) into {' and '.join(paths)}"
-              + (': ' + ', '.join(carried) if carried else '') + '.']
-    if shown:
-        report.append(f"{'Would keep' if dry_run else 'Kept'} {len(shown)} notes line(s) that match no field there, "
-                      f'verbatim under "{NOTES_CARRY_HEADING}" in PROJECT_PROFILE.md; move each into the field it belongs to:')
-        report += ['  ' + (line if len(line) <= 100 else line[:97] + '...') for line in shown[:20]]
-        if len(shown) > 20:
-            report.append(f'  ... and {len(shown) - 20} more')
-    lines = len(filled.get('PROJECT_PROFILE.md', '').splitlines())
-    if lines > LINE_LIMITS['PROJECT_PROFILE.md']:
-        report.append(f"PROJECT_PROFILE.md is {'now' if not dry_run else 'then'} {lines} lines, over the "
-                      f"{LINE_LIMITS['PROJECT_PROFILE.md']}-line budget scripts/verify.py enforces; trim the carried-over section.")
-    return report
+def notes_adoption_plan(target, record):
+    """What installing a package tier would do with this notes install's AGENTS.md, for --plan-upgrade."""
+    fate = notes_agents_fate(target, record, False)
+    if fate == 'move':
+        stop = (f' {NOTES_MOVED_FILE} already exists here, so the install would stop: rename or move it first.'
+                if notes_moved_state(target) == 'other' else '')
+        return (f"it moves this {NOTES_FILE}, unchanged, to {NOTES_MOVED_FILE} and installs the package's {NOTES_FILE}; move the "
+                f'values into PROJECT_PROFILE.md (an agent can do it), then delete {NOTES_MOVED_FILE}.' + stop)
+    if fate == 'replace':
+        return (f"{NOTES_FILE} is still the untouched notes template, which holds nothing of the project's, so it is replaced "
+                f"with the package's and there is no {NOTES_MOVED_FILE}.")
+    if fate == 'keep':
+        return (f"{NOTES_FILE} was not written by the notes install, so it is the project's own: the install leaves it byte for "
+                f'byte as it is (with --force it is moved to {NOTES_MOVED_FILE} instead).')
+    return f"{NOTES_FILE} is missing, so the package's is written."
 
 
 def notes_installed(target):
@@ -1259,8 +1159,10 @@ def install_notes(manifest, target, force, tools, dry_run, prev_doc, previous):
     print((f'Next: fill the {left} placeholders in {NOTES_FILE} and delete the lines that do not apply. ' if left
            else f'Next: the placeholders in {NOTES_FILE} are filled. ')
           + f'To adopt the package later, run: python3 {root / "manage.py"} --install {target} --tier prototype (or a higher tier); '
-          + ('the values you wrote are carried into PROJECT_PROFILE.md.' if NOTES_FILE in created
-             else f'your own {NOTES_FILE}, which this install did not write, is then kept as it is.'))
+          + (f"it moves this {NOTES_FILE}, unchanged, to {NOTES_MOVED_FILE} and installs the package's; you then move the values "
+             f'into PROJECT_PROFILE.md and delete {NOTES_MOVED_FILE}.' if NOTES_FILE in created
+             else f'your own {NOTES_FILE}, which this install did not write, is then left exactly as it is '
+                  f'(with --force it is moved to {NOTES_MOVED_FILE} instead).'))
 
 
 def verify_notes(manifest, target, require=None):
@@ -1362,7 +1264,7 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
         sys.exit(f'{target} has a legacy {LEGACY_MANIFEST} install; run --plan-upgrade {target} to migrate '
                  'and retire obsolete files (--force only overwrites matching files without removing legacy layout files)')
     prev_tier = previous.get('tier')
-    # A notes install holds no package files, so there is nothing to mix with another checkout's: only its notes carry over.
+    # A notes install holds no package files, so there is nothing to mix with another checkout's: only its notes file is at stake.
     from_notes = prev_tier == NOTES_TIER and not prev_legacy
     if not prev_legacy and not force and not from_notes and (target / GUIDANCE_FILE).is_file():
         prev_commit = prev_doc.get('installed_from', {}).get('commit')
@@ -1380,7 +1282,7 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
     if tier == NOTES_TIER or (from_notes and not (tier or everything)):
         if features:
             sys.exit(f"The {NOTES_TIER} tier takes no features; choose a package tier first "
-                     f"(--install {target} --tier prototype carries your notes into PROJECT_PROFILE.md)")
+                     f"(--install {target} --tier prototype moves your notes file to {NOTES_MOVED_FILE})")
         install_notes(manifest, target, force, tools, dry_run, prev_doc, previous)
         return
     prev_modules = set(previous.get('modules', [])) - {NOTES_MODULE}  # a package tier replaces the notes tier
@@ -1393,18 +1295,26 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
     chosen = select_tools(manifest, tools, previous)
     wanted_entries = [e for e in manifest['files'] if in_modules(e, modules) and for_tools(manifest, e['path'], chosen)]
     wanted = [e['path'] for e in wanted_entries]
-    check_target_containment(target, [*wanted, 'README.md', GUIDANCE_FILE])
+    agents_target = target / 'AGENTS.md'
+    # What happens to the AGENTS.md of a notes install is decided here, from whole files and the install record, before
+    # anything is written: the notes file is never read for its contents (see notes_agents_fate).
+    agents_fate, resumed = None, False
+    if from_notes and 'AGENTS.md' in wanted:
+        package_agents = effective('AGENTS.md', packaged_text(manifest, 'AGENTS.md'), manifest, set(modules)).encode()
+        agents_fate = notes_agents_fate(target, prev_doc, force, package_agents)
+        if agents_fate == 'move':
+            moved = notes_moved_state(target)
+            if moved == 'other':
+                sys.exit(notes_in_the_way(target))
+            resumed = moved == 'copy'
+    check_target_containment(target, [*wanted, 'README.md', GUIDANCE_FILE, *([NOTES_MOVED_FILE] if agents_fate == 'move' else [])])
     chosen_tier = tier or (None if from_notes else previous.get('tier'))
     copied, refreshed, skipped = [], [], []
-    agents_target = target / 'AGENTS.md'
     agents_text = None if force else read_agents(agents_target)
     profile_target = target / 'PROJECT_PROFILE.md'
     profile_rows = []
-    # The notes file is replaced by the package's AGENTS.md only if its values have somewhere to go: a new profile.
-    # An AGENTS.md the notes installer skipped is the project's own and is kept like any other existing AGENTS.md (unless --force).
-    notes_text = read_agents(agents_target) if from_notes and (force or NOTES_FILE in notes_created(prev_doc)) else None
-    carry = notes_text is not None and 'PROJECT_PROFILE.md' in wanted and (force or not profile_target.exists())
-    custom_agents = agents_text is not None and not any(agents_table_spans(agents_text)) and not carry
+    custom_agents = agents_fate == 'keep' or (agents_fate is None and agents_text is not None
+                                              and not any(agents_table_spans(agents_text)))
 
     def write_packaged(path):
         dest = target / path
@@ -1416,13 +1326,15 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
         else:
             shutil.copy2(root / path, dest)
 
-    # Carrying the notes into the profile writes both files last, the profile first: until it holds the notes, the notes
-    # file stays as it is and PROJECT_PROFILE.md does not exist, so an install that fails on any other file can be run again.
-    later = [path for path in ('PROJECT_PROFILE.md', 'AGENTS.md') if carry and path in wanted]
     for path in wanted:
         dest = target / path
-        if not dest.exists() or force or (carry and path == 'AGENTS.md'):
-            if not dry_run and path not in later:
+        if path == 'AGENTS.md' and agents_fate in ('keep', 'replace', 'move', 'current'):
+            # A notes install's AGENTS.md is not refreshed in place, so no marked block in it is regenerated: it stays as it
+            # is ('keep', 'current'), or the package's replaces it as the last write of the install (below).
+            (skipped if agents_fate in ('keep', 'current') else copied).append(path)
+            continue
+        if not dest.exists() or force:
+            if not dry_run:
                 write_packaged(path)
             copied.append(path)
             continue
@@ -1448,25 +1360,24 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
             changed = bool(rel_added or profile_rows)
         (refreshed if changed else skipped).append(path)
 
-    if not dry_run and 'PROJECT_PROFILE.md' in later:
-        write_packaged('PROJECT_PROFILE.md')
     if not dry_run and 'PROJECT_PROFILE.md' in copied:
         add_release_profile_section(profile_target, set(modules))
         profile_rows = add_profile_rows(profile_target, manifest, set(modules))
-
-    notes_report = []
-    if carry:
-        notes_report = carry_into_profile(manifest, target, copied, modules, notes_text, dry_run)
-        if not dry_run and 'AGENTS.md' in later:
-            write_packaged('AGENTS.md')  # only now that the profile holds what the notes said
-    elif notes_text is not None:
-        notes_report = [f'Kept the notes {NOTES_FILE}: PROJECT_PROFILE.md already exists, so the notes were not carried into it. '
-                        f'Move their values into that profile by hand, then replace {NOTES_FILE} with the package\'s.']
 
     if not (target / 'README.md').exists():
         if not dry_run:
             (target / 'README.md').write_text(f'# {target.name}\n\nProject overview and usage.\n')
         copied.append('README.md')
+
+    # The two writes that touch the notes come last, after every other file, so an install that fails on another file leaves
+    # the notes AGENTS.md as it was and can be run again. A run that dies between them leaves NOTES.md holding the notes and
+    # AGENTS.md still the notes (or the package's); running it again finishes the job (notes_moved_state, 'current').
+    if agents_fate in ('replace', 'move') and not dry_run:
+        if agents_fate == 'move' and not resumed:
+            move_notes_aside(agents_target, target / NOTES_MOVED_FILE)
+        write_file_atomically(agents_target, package_agents)
+    notes_report = (notes_adoption_report(agents_fate, dry_run, resumed, os.path.lexists(target / NOTES_MOVED_FILE))
+                    if agents_fate else [])
 
     record_dest = target / GUIDANCE_FILE
     record_exists = record_dest.exists()
@@ -1475,10 +1386,13 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
     if meta_changed:
         source = prev_doc.get('installed_from') if (record_exists and not force and not from_notes) else source_identity()
         tracked = prev_doc.get('agents_blocks')
+        agents_path = None if (dry_run and not agents_target.exists()) else agents_target
+        tracked_blocks = tracked if not force and isinstance(tracked, dict) else None
+        if agents_fate == 'keep':  # left alone, so no generated table in it is the package's to track
+            agents_path, tracked_blocks = None, {}
         record = build_guidance_record(
             manifest, chosen_tier, all_features, modules, chosen, source or source_identity(),
-            wanted_entries, agents_path=None if (dry_run and not agents_target.exists()) else agents_target,
-            tracked_blocks=tracked if not force and isinstance(tracked, dict) else None)
+            wanted_entries, agents_path=agents_path, tracked_blocks=tracked_blocks)
         if not dry_run:
             record_dest.write_text(json.dumps(record, indent=2) + '\n')
         (copied if (not record_exists or force) else refreshed).append(GUIDANCE_FILE)
@@ -1578,7 +1492,7 @@ def plan_upgrade(manifest, target, patch=None):
               'of it up to date, so there is nothing to upgrade and nothing was written'
               + (' (no patch either)' if patch else '') + '. To adopt the package, preview with: '
               f'python3 {root / "manage.py"} --install {target} --tier prototype --dry-run (or a higher tier); '
-              'the values in the notes are carried into PROJECT_PROFILE.md.')
+              + notes_adoption_plan(target, record))
         return
     if is_v3:
         modules = {m for old_m in raw_modules for m in V3_MODULE_MAP.get(old_m, ())} & set(manifest['modules'])
@@ -1753,30 +1667,6 @@ def agent_from_role(manifest, path, role_text):
     return None
 
 
-def notes_lost(text, now_flat):
-    """Names of the lines of a notes file (text) that are in none of the project's documents now (now_flat, their text with
-    whitespace flattened).
-
-    This reads the old file line by line and does not use parse_notes, so it cannot agree with what the installer did with a
-    line: every line is expected to survive except the blank ones and the notes_scaffolding() lines. A field the table knows
-    may have moved into the profile's own table, so its value (and environment) is searched for instead of the whole line."""
-    scaffolding, lost = notes_scaffolding(), []
-    for line in text.splitlines():
-        flat = ' '.join(line.split())
-        if not flat or line.strip() in scaffolding:
-            continue
-        bullet, heading = NOTES_BULLET.match(line), NOTES_HEADING.match(line)
-        row = notes_row(bullet[1]) if bullet else None
-        value = ' '.join(bullet[2].split()) if row else ''
-        env = NOTES_ENVIRONMENT.match(value) if value and row[2:] and row[2] else None  # row[2] names where a command runs
-        pieces = ([env[1], env[2]] if env else [value]) if value and not PLACEHOLDER.fullmatch(value) else [flat]
-        if heading:  # a heading comes back at the level of the section it is kept under, so look for its text after any '#'
-            pieces = ['# ' + ' '.join(heading[1].split())]
-        if any(piece not in now_flat for piece in pieces):
-            lost.append(bullet[1].strip() if bullet else flat[:60])
-    return lost
-
-
 def check_upgrade(manifest, target, since='HEAD'):
     target = Path(target).resolve()
 
@@ -1788,6 +1678,7 @@ def check_upgrade(manifest, target, since='HEAD'):
 
     before_files = [p for p in git('ls-tree', '-r', '-z', '--name-only', since).split('\0') if p]
     shown = lambda p: subprocess.run(['git', '-C', str(target), 'show', f'{since}:{p}'], capture_output=True, text=True).stdout
+    shown_bytes = lambda p: subprocess.run(['git', '-C', str(target), 'show', f'{since}:{p}'], capture_output=True).stdout
     now_files = [p for p in git('ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0') if p and (target / p).is_file()]
     now_docs = '\n'.join((target / p).read_text(errors='replace') for p in now_files if p.endswith('.md'))
     problems = []
@@ -1836,14 +1727,19 @@ def check_upgrade(manifest, target, since='HEAD'):
     is_v3 = not raw_g and bool(raw_l)
     commit = record.get('installed_from', {}).get('commit')
     modules = set(record.get('installed', {}).get('modules') or v2_modules(record.get('modules') or manifest['modules']))
-    # A notes install's AGENTS.md is the project's own: no packaged text to compare it with, but every line must survive.
+    # A notes install's AGENTS.md is the project's own: there is no packaged text to compare it with, and nothing in it is
+    # parsed. Whole files only: it must now be byte for byte in NOTES.md (where an upgrade moves it) or still be AGENTS.md
+    # (the project's own, left alone), unless it was the untouched template, which held nothing of the project's.
     notes_before = (record.get('installed') or {}).get('tier') == NOTES_TIER
     packaged = [e['path'] for e in record.get('files', []) if e['path'] in before_files and not notes_before
                 and (e.get('kind') not in FILLED_KINDS or e['path'] == 'AGENTS.md')]
-    if notes_before:
-        lost = notes_lost(shown(NOTES_FILE), ' '.join(now_docs.replace('\\|', '|').split()))
-        if lost:
-            problems.append('Notes lines no longer in any document: ' + ', '.join(lost))
+    if notes_before and NOTES_FILE in before_files:
+        old_notes = shown_bytes(NOTES_FILE)
+        held = any((target / name).is_file() and (target / name).read_bytes() == old_notes for name in (NOTES_MOVED_FILE, NOTES_FILE))
+        if not held and old_notes != notes_template().encode():
+            problems.append(f"{NOTES_FILE} at {since} held the project's notes, but neither {NOTES_MOVED_FILE} nor {NOTES_FILE} is "
+                            f'byte-identical to it now. An upgrade from the notes tier moves the file whole to {NOTES_MOVED_FILE}; '
+                            f'run this check before {NOTES_MOVED_FILE} is edited or deleted.')
     flat = lambda text: ' '.join(text.split())
     hashes = {e['path']: e.get('sha256') for e in record.get('files', [])}
     unchecked = []
@@ -1978,16 +1874,16 @@ def check_modules(manifest, errors):
 
 
 def check_notes(manifest, errors):
-    """The notes tier stays a tier of its own and keeps one vocabulary with the profile it is carried into."""
+    """The notes tier stays a tier of its own and keeps one vocabulary with the profile its values are moved into."""
     if manifest.get('tiers', {}).get(NOTES_TIER) != [NOTES_MODULE] or NOTES_MODULE not in manifest.get('modules', {}):
         errors.append(f'The manifest must declare the {NOTES_MODULE} module and a {NOTES_TIER} tier of just that module')
     if any(e.get('module') == NOTES_MODULE for e in manifest['files']):
         errors.append(f'The {NOTES_MODULE} module has no packaged files: manage.py generates them from the notes table')
     known = {key for _, rows in NOTES_SECTIONS for key, *_ in rows} | set(NOTES_ENVIRONMENT_KEYS)
-    placed = ''.join((root / p).read_text() for p in NOTES_CARRY_PATHS if (root / p).is_file())
+    placed = ''.join((root / p).read_text() for p in NOTES_PROFILE_PATHS if (root / p).is_file())
     for key in sorted(known | set(NOTES_TIER_KEYS) | set(NOTES_PACKAGE_ONLY)):
         if not re.search(r'\{\{' + re.escape(key) + r'[:}]', placed):
-            errors.append(f'The notes table names {key}, which no placeholder in {" or ".join(NOTES_CARRY_PATHS)} uses')
+            errors.append(f'The notes table names {key}, which no placeholder in {" or ".join(NOTES_PROFILE_PATHS)} uses')
     for key in NOTES_TIER_KEYS:
         if key not in known:
             errors.append(f'The {NOTES_TIER} tier lists {key}, which the notes table does not have')
