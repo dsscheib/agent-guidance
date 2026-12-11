@@ -2,7 +2,7 @@
 
 User-facing release history for the Reusable Project Guidance template package. For detailed maintainer entries, see [MAINTAINING.md](MAINTAINING.md).
 
-## 4.1 (2026-12-09)
+## 4.1 (2026-12-11)
 
 - **Notes tier:** `--install DIR --tier notes` writes one short `AGENTS.md` of project facts (commands, git policy, scope and open decisions) and the pointer a tool needs to load it, with none of the package's rules, verifier, hooks or registers. Installing a higher tier later moves that file, once anything is filled in, unchanged to `NOTES.md` and installs the package's `AGENTS.md`; move the values into `PROJECT_PROFILE.md`, then delete `NOTES.md`. An `AGENTS.md` the project already had is never moved or rewritten without `--force`.
 - **Specialist team is optional:** the README no longer presents a specialist team as the recommended setup; add one for independent review, new builds, or work that splits into parallel ownership.

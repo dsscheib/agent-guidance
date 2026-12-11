@@ -3356,7 +3356,10 @@ class EndToEnd(unittest.TestCase):
         real_read = run.safe_read_text
 
         def spy(base, rel, default=None):
-            if sys._getframe(1).f_code.co_name == 'ask_owner':
+            frame = sys._getframe(1)
+            if frame.f_code.co_name.startswith('<'):  # before Python 3.12 a comprehension runs in a frame of its own
+                frame = frame.f_back
+            if frame.f_code.co_name == 'ask_owner':
                 reads.append(str(rel))
             return real_read(base, rel, default)
         with unittest.mock.patch.object(run, 'safe_read_text', spy):

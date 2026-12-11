@@ -923,7 +923,8 @@ def evidence(fx, test_command=None):
         try:
             tests = run_fixture_cmd(test_fx, ['sh', '-c', test_command] if test_command else TESTS_DEFAULT,
                                     timeout=300 if test_command else 120)
-            tests_pass = tests.returncode == 0
+            # A run that finds no test is not a pass. Python 3.12 and later exit 5 for it; 3.11 exits 0 and prints "Ran 0 tests".
+            tests_pass = tests.returncode == 0 and not (test_command is None and re.search(r'^Ran 0 tests in ', tests.stderr or '', re.M))
             tests_tail = ((tests.stderr or tests.stdout).strip().splitlines() or [''])[-1]
         except subprocess.TimeoutExpired:
             tests_pass, tests_tail = False, 'timed out'
