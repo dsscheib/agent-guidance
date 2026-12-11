@@ -5,7 +5,11 @@
 # of the maintainer's files are visible (finding 54: with only a list of hidden folders, agents printed the shell
 # history, listed the home folder, and read the CLI's own history of earlier sessions). Into SB_HOME go, once per run:
 #   - each CLI's sign-in file, copied (SB_SIGN_IN, relative to home; by default Claude Code's and Codex's), so the CLI
-#     can authenticate without seeing the rest of its config folder, its sessions or the maintainer's settings;
+#     can authenticate without seeing the rest of its config folder, its sessions or the maintainer's settings. The copy
+#     is made once, when the run's first step starts. A CLI that refreshes its login in the sandbox retires the token in
+#     the real file, so run.py (sync_sign_in) carries a refreshed copy back after every step, if it names the same login
+#     and is strictly newer, and a newer real file into the copy before every step; run.py --no-sign-in-carry turns that
+#     off, and only the files with a known freshness field (run.SIGN_IN_FIELDS) are carried;
 #   - unless SB_TRUST=0, a .codex/config.toml that only trusts the fixture, so Codex loads the project's .codex/ layer
 #     (rules and agents) as it does in a real, trusted project; Copilot is trusted through COPILOT_ALLOW_ALL in run.py;
 #   - a .gitconfig with a scenario identity, so agents commit as "Scenario Agent", not as the maintainer, and with no

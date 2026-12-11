@@ -61,12 +61,14 @@ ROLE_FIELDS = ('name', 'description', 'title', 'kind')
 AGENTS_TABLE_OPEN = re.compile(r'<!-- generated: (routing|procedures)(?:; rows in PACKAGE_MANIFEST\.json)? -->[ \t]*')
 MODULE_BLOCK = re.compile(r'(?:^|\n)<!-- module: (\w+)\b[^\n]*-->\n(.*?)\n<!-- end module: \1 -->(?=\n|$)', re.S)
 TIER_AUDIENCE = {
+    'notes': 'project facts only: commands, git policy, scope and open decisions',
     'prototype': 'small tools and experiments',
     'internal': 'trusted users, data that matters',
     'production': 'external users or uptime commitments',
     'enterprise': 'roles, traceability, supply chain',
 }
-NOT_IN_V2 = ('enterprise', 'ui-design', 'embedded', 'stack-react-native')
+# What --all leaves out; its help text and the tier chooser list these names, so they cannot drift from it.
+NOT_IN_V2 = ('notes', 'enterprise', 'ui-design', 'embedded', 'stack-react-native')
 V3_MODULE_MAP = {
     'core': ('core',),
     'design': ('design',),
@@ -94,6 +96,74 @@ LEGACY_REFERENCES = {
     'scripts/verify.py': ('PACKAGE_MANIFEST.json', 'check_package.py'),
 }
 PROVENANCE_FILES = {GUIDANCE_FILE, LEGACY_MANIFEST, 'docs/guidance-provenance.json'}
+
+# The notes tier: a project's facts as a short plain AGENTS.md and nothing else, with no package rules behind it. The
+# maintainer harness renders its notes arm with the renderer below (maintainer/run_scenario.py imports it from here), so
+# the file the tier ships is the format that was tested. Labels read as a maintainer would write them; the sections group
+# what PROJECT_PROFILE.md spreads over several tables, and every row names the profile placeholder it stands for, so the
+# notes ask the profile's own questions. A notes file is never parsed: when a project moves to a package tier, the file
+# is moved whole to NOTES.md and the project moves its values into the profile itself.
+NOTES_TIER = NOTES_MODULE = 'notes'
+NOTES_FILE = 'AGENTS.md'
+NOTES_MOVED_FILE = 'NOTES.md'
+NOTES_POINTER = ('CLAUDE.md', '@AGENTS.md\n')
+NOTES_TITLE = '# Project notes'
+NOTES_INTRO = ('How this project works: its commands, how to use git here, what is in and out of scope, and what is still '
+               'undecided. Follow these when you change the code.')
+NOTES_SECTIONS = (
+    ('Project', (
+        ('PROJECT_NAME_AND_PURPOSE', 'Purpose and users'),
+        ('OWNER', 'Owner and decision authority'),
+        ('PRIMARY_JOURNEYS', 'Main user journeys'),
+        ('SCOPE', 'Scope, exclusions and open decisions'),
+        ('TECHNOLOGY_STACK', 'Languages, frameworks and storage'),
+        ('REPOSITORY_LAYOUT', 'Repository layout'),
+        ('SUPPORTED_ENVIRONMENTS', 'Supported platforms'),
+        ('DATA_AND_TRUST_BOUNDARIES', 'Data and trust boundaries'),
+    )),
+    ('Commands', (  # (command key, label, the key naming where it runs)
+        ('INSTALL_COMMAND', 'Install dependencies', 'DEV_ENVIRONMENT'),
+        ('RUN_COMMAND', 'Run locally', 'DEV_ENVIRONMENT'),
+        ('FORMAT_COMMAND', 'Format', 'DEV_ENVIRONMENT'),
+        ('STATIC_AND_CONCURRENCY_COMMANDS', 'Lint and static checks', 'TEST_ENVIRONMENT'),
+        ('BUILD_COMMAND', 'Build', 'BUILD_ENVIRONMENT'),
+        ('TEST_COMMAND', 'Tests', 'TEST_ENVIRONMENT'),
+        ('UI_TEST_COMMANDS_OR_JUSTIFIED_EXCLUSION', 'Browser and UI tests', 'BROWSER_MATRIX'),
+        ('RECOVERY_TEST_COMMANDS', 'Migration and recovery tests', None),
+        ('QUALIFICATION_COMMANDS', 'Performance and soak tests', None),
+        ('VERIFIER_COMMAND', 'Aggregate check', 'VERIFIER_ENVIRONMENT'),
+    )),
+    ('Git and review', (
+        ('AGENT_MAY_COMMIT', 'Agent commits'),
+        ('BRANCH_POLICY', 'Branches'),
+        ('COMMIT_CONVENTION', 'Commit messages'),
+        ('AGENT_REMOTE_POLICY', 'Pushing, pull requests and merging'),
+    )),
+    ('Deployment and operations', (
+        ('DEPLOYMENT_BOUNDARIES', 'Environments and who may deploy'),
+        ('ACCESSIBILITY_TARGET', 'Accessibility target'),
+        ('PERFORMANCE_BUDGETS', 'Performance and capacity budgets'),
+        ('QUALIFICATION_PROTOCOL', 'Qualification protocol'),
+        ('RECOVERY_POLICY', 'Recovery objectives and retention'),
+        ('OPERATIONS_POLICY', 'Evidence retention and review cadence'),
+    )),
+    ('Tickets and roles', (
+        ('TICKET_ID_PATTERN', 'Ticket ID pattern'),
+        ('TRACKER_LOCATION', 'Tracker for tickets, open work and decisions'),
+        ('PRODUCT_OWNER', 'Product owner'),
+        ('APPROVERS', 'Approvers'),
+        ('RELEASE_MANAGER', 'Release manager'),
+        ('SBOM_FORMAT', 'Software bill of materials format'),
+        ('CODEOWNERS_AND_BRANCH_PROTECTION', 'Code owners and branch protection'),
+    )),
+)
+# Profile keys that only make sense for the package (its tiers, stack profiles and excluded guides): the notes leave them out.
+NOTES_PACKAGE_ONLY = ('PROJECT_TIER', 'ADOPTED_PROFILES', 'EXCLUDED_GUIDES_OR_NONE')
+NOTES_ENVIRONMENT_KEYS = ('DEV_ENVIRONMENT', 'TEST_ENVIRONMENT', 'BUILD_ENVIRONMENT', 'BROWSER_MATRIX', 'VERIFIER_ENVIRONMENT')
+# The lines of the notes tier's file: what an agent needs before it changes anything, in the table's order.
+NOTES_TIER_KEYS = ('PROJECT_NAME_AND_PURPOSE', 'SCOPE', 'TECHNOLOGY_STACK', 'INSTALL_COMMAND', 'RUN_COMMAND', 'TEST_COMMAND',
+                   'AGENT_MAY_COMMIT', 'BRANCH_POLICY', 'AGENT_REMOTE_POLICY')
+NOTES_PROFILE_PATHS = ('PROJECT_PROFILE.md', 'docs/ENTERPRISE.md')  # the files whose placeholders the notes table must use
 
 
 def load_json_file(path):
@@ -759,8 +829,13 @@ def sync_adapters(manifest, errors, target_dir=None, template=True):
         # An initially custom AGENTS.md can gain package markers through a manual merge.
         # Adopt those blocks on sync, but never forget a tracked block if it disappears.
         blocks = tracked_agents_blocks(manifest, modules, agents or '', tracked)
-        if tracked != blocks:
+        adopted = bool(blocks) and 'AGENTS.md' in project_owned(record)  # explicit adoption: the file is the package's from now on
+        if tracked != blocks or adopted:
             record['agents_blocks'] = blocks
+            if adopted:
+                for entry in record['files']:
+                    if entry.get('path') == 'AGENTS.md':
+                        entry.pop('created', None)
             (base / GUIDANCE_FILE).write_text(json.dumps(record, indent=2) + '\n')
 
     for path in orphans:
@@ -816,6 +891,12 @@ def v2_modules(modules):
     return {m for m in modules if m not in NOT_IN_V2}
 
 
+def v2_exclusions():
+    """The modules --all leaves out, as the help and the tier chooser list them: 'a, b & c'."""
+    *rest, last = NOT_IN_V2
+    return f"{', '.join(rest)} & {last}" if rest else last
+
+
 def resolve_modules(manifest, tier, features, everything=False):
     unknown = [f for f in features if f not in manifest['features']]
     if unknown:
@@ -829,15 +910,315 @@ def resolve_modules(manifest, tier, features, everything=False):
 def tier_choice(manifest, target):
     lines, previous = ['Choose a tier; nothing was installed.'], set()
     for tier, mods in manifest['tiers'].items():
-        added = [m for m in mods if m not in previous] if previous else mods
-        lines.append(f"  {tier:<11} {'+ ' if previous else ''}{', '.join(added)}: {TIER_AUDIENCE.get(tier, '')}")
+        extends = bool(previous) and previous <= set(mods)  # a tier of its own (notes) is replaced, not extended
+        added = [m for m in mods if m not in previous] if extends else mods
+        named = '' if mods == [tier] else f"{', '.join(added)}: "  # a tier that is one module of its name needs no list
+        lines.append(f"  {tier:<11} {'+ ' if extends else ''}{named}{TIER_AUDIENCE.get(tier, '')}")
         previous = set(mods)
     lines += [
         f"Features: {', '.join(manifest['features'])}",
         f'Example: --install {target} --tier internal --features release-review',
-        'Preview first with --dry-run. The 2.x set (every module except enterprise, ui-design & embedded): --all',
+        f'Preview first with --dry-run. The 2.x set (every module except {v2_exclusions()}): --all',
     ]
     return '\n'.join(lines)
+
+
+def render_notes(values):
+    """Notes text (NOTES_FILE) for a scenario's merged profile values, and the profile keys it left out (package-only ones).
+
+    Returns (text, dropped), or (None, dropped) when nothing is left to say. A key this table does not know is kept
+    under "Other notes" with a label made from its name, so an external catalog's own keys are not lost."""
+    values = {k: str(v).strip() for k, v in values.items() if str(v).strip()}
+    dropped = sorted(k for k in values if k in NOTES_PACKAGE_ONLY)
+    left = {k: v for k, v in values.items() if k not in NOTES_PACKAGE_ONLY}
+    shown = set()
+    blocks = []
+    for title, rows in NOTES_SECTIONS:
+        lines = []
+        for row in rows:
+            key, label = row[0], row[1]
+            if key not in left:
+                continue
+            shown.add(key)
+            where = row[2] if len(row) > 2 else None
+            env = left.get(where) if where else None
+            if env:
+                shown.add(where)
+            lines.append(f'- {label}: {left[key]}' + (f' (environment: {env})' if env and not env.startswith('Not applicable') else ''))
+        if title == 'Commands':  # an environment whose command is not set is still a fact about the project
+            for key in NOTES_ENVIRONMENT_KEYS:
+                if key in left and key not in shown:
+                    shown.add(key)
+                    lines.append(f'- {key.replace("_", " ").capitalize()}: {left[key]}')
+        if lines:
+            blocks.append(f'## {title}\n\n' + '\n'.join(lines))
+    other = [f'- {k.replace("_", " ").capitalize()}: {v}' for k, v in left.items() if k not in shown]
+    if other:
+        blocks.append('## Other notes\n\n' + '\n'.join(other))
+    if not blocks:
+        return None, dropped
+    return NOTES_TITLE + '\n\n' + NOTES_INTRO + '\n\n' + '\n\n'.join(blocks) + '\n', dropped
+
+
+def notes_placeholder(key):
+    """The placeholder PROJECT_PROFILE.md marks key with, hint included, so the notes file asks the profile's own questions."""
+    found = re.search(r'\{\{' + re.escape(key) + r'(?::[^}]*)?\}\}', (root / 'PROJECT_PROFILE.md').read_text())
+    return found.group(0) if found else '{{' + key + '}}'
+
+
+def notes_template():
+    """The notes tier's AGENTS.md: what the renderer prints for the tier's keys with their placeholders as values."""
+    return render_notes({key: notes_placeholder(key) for key in NOTES_TIER_KEYS})[0]
+
+
+def notes_files(manifest, tools):
+    """The notes tier's files for the chosen tools: the notes, and the pointer a tool needs to load them."""
+    files = {NOTES_FILE: notes_template()}
+    if for_tools(manifest, NOTES_POINTER[0], tools):
+        files[NOTES_POINTER[0]] = NOTES_POINTER[1]
+    return files
+
+
+def masked_agents(text):
+    """AGENTS.md without the content of its generated tables, which differ with the modules installed."""
+    parts, offset = [], 0
+    for name, body, end, _ending in agents_table_spans(text):
+        parts += [text[offset:body], f'\0{name}\0']
+        offset = end
+    return ''.join(parts) + text[offset:]
+
+
+def is_package_agents(manifest, raw):
+    """Whether raw (the bytes of an AGENTS.md) is the package's own for some set of modules: all of it but the tables."""
+    return masked_agents(raw.decode('utf-8', 'surrogateescape')) == masked_agents(packaged_text(manifest, 'AGENTS.md'))
+
+
+def project_owned(record):
+    """The paths an install recorded as the project's own (`created` is false): no later install rewrites them without --force."""
+    return {e['path'] for e in record.get('files', []) if e.get('created') is False}
+
+
+def notes_agents_fate(target, record, force, manifest=None):
+    """What installing a package tier does with the AGENTS.md of a notes install, decided from whole files and the install
+    record, never from what the file says:
+
+    'absent'   there is none, so the package's is written;
+    'keep'     it is the project's own (the notes installer skipped it, or the record does not say it wrote it): left
+               byte for byte as it is, no table in it regenerated, unless --force;
+    'replace'  it is the notes template, untouched, so it holds nothing of the project's and the package's replaces it;
+    'current'  it is already the package's AGENTS.md, whatever tier its tables were written for: an earlier run got that far;
+    'move'     it holds the project's notes: they are moved, byte for byte, to NOTES.md before the package's is written."""
+    path = target / NOTES_FILE
+    if not path.is_file():
+        return 'absent'
+    if not (force or NOTES_FILE in notes_created(record)):
+        return 'keep'
+    raw = path.read_bytes()
+    if raw == notes_template().encode():
+        return 'replace'
+    if manifest is not None and is_package_agents(manifest, raw):
+        return 'current'
+    return 'move'
+
+
+def notes_moved_state(target):
+    """'none' when there is no NOTES.md; 'copy' when it is a byte for byte copy of the notes AGENTS.md, which is what a run
+    that died after the move leaves; 'other' for anything else, which a move must never overwrite."""
+    moved, notes = target / NOTES_MOVED_FILE, target / NOTES_FILE
+    if not os.path.lexists(moved):
+        return 'none'
+    if moved.is_symlink() or not moved.is_file() or not notes.is_file() or moved.read_bytes() != notes.read_bytes():
+        return 'other'
+    return 'copy'
+
+
+def notes_in_the_way(target):
+    """The refusal for a NOTES.md that is not a copy of the notes: the project's own file is never overwritten."""
+    return (f'{target / NOTES_MOVED_FILE} already exists, and the notes in {NOTES_FILE} would be moved there. Rename or move '
+            f'your {NOTES_MOVED_FILE} first, then run the install again; nothing was written.')
+
+
+def move_notes_aside(source, dest):
+    """The first half of the move: the notes go, byte for byte, to dest, which must not exist (a name taken in the meantime
+    is refused, not overwritten). The install replaces the original with the package's AGENTS.md as its last write, so at
+    every moment the notes are in at least one of the two files."""
+    with open(dest, 'xb') as out:
+        out.write(source.read_bytes())
+
+
+def write_file_atomically(dest, data):
+    """Replace dest, which exists, with data in one step: a run that dies leaves the old file or the new one, never half of one.
+    The scratch file is a new, uniquely named file that this call makes and removes, so no file of the project's, whatever
+    its name, is written, replaced or deleted along the way."""
+    descriptor, name = tempfile.mkstemp(dir=dest.parent, prefix=f'.{dest.name}.', suffix='.tmp')
+    scratch = Path(name)
+    try:
+        with os.fdopen(descriptor, 'wb') as out:
+            out.write(data)
+        os.chmod(scratch, dest.stat().st_mode & 0o777)  # the file keeps the permissions it had, not the scratch file's
+        os.replace(scratch, dest)
+    except BaseException:
+        scratch.unlink(missing_ok=True)
+        raise
+
+
+def notes_adoption_report(fate, dry_run, resumed, moved_exists):
+    """What the install did, or would do, with the notes AGENTS.md, as report lines."""
+    values = f'their values into PROJECT_PROFILE.md (an agent can do it), then delete {NOTES_MOVED_FILE}.'
+    if fate == 'move':
+        if not dry_run:
+            return [f'Your notes are in {NOTES_MOVED_FILE}, unchanged. Move {values}']
+        what = (f"{NOTES_MOVED_FILE} already holds your notes, unchanged; the package's {NOTES_FILE} would be installed." if resumed
+                else f"Would move {NOTES_FILE} to {NOTES_MOVED_FILE}, unchanged, and install the package's {NOTES_FILE}.")
+        return [f'{what} Afterwards move {values}']
+    if fate == 'replace':
+        return [f"Would replace {NOTES_FILE}, the untouched notes template, with the package's; no {NOTES_MOVED_FILE} would be written."
+                if dry_run else f"{NOTES_FILE} was the untouched notes template, which holds nothing of yours, so the package's "
+                                f'replaced it; no {NOTES_MOVED_FILE} was written.']
+    if fate in ('absent', 'current') and moved_exists:
+        return [f'{NOTES_MOVED_FILE} {"would be left" if dry_run else "was left"} as it is. If it holds your notes, move {values}']
+    return []
+
+
+def notes_adoption_plan(target, record, manifest):
+    """What installing a package tier would do with this notes install's AGENTS.md, for --plan-upgrade. It judges the files
+    with the function the install uses, so the two agree."""
+    fate = notes_agents_fate(target, record, False, manifest)
+    if fate == 'move':
+        stop = (f' {NOTES_MOVED_FILE} already exists here and is not a copy of it, so the install would stop: rename or move it first.'
+                if notes_moved_state(target) == 'other' else '')
+        return (f"it moves this {NOTES_FILE}, unchanged, to {NOTES_MOVED_FILE} and installs the package's {NOTES_FILE}; move the "
+                f'values into PROJECT_PROFILE.md (an agent can do it), then delete {NOTES_MOVED_FILE}.' + stop)
+    if fate == 'replace':
+        return (f"{NOTES_FILE} is still the untouched notes template, which holds nothing of the project's, so it is replaced "
+                f"with the package's and no {NOTES_MOVED_FILE} is written.")
+    if fate == 'keep':
+        return (f"{NOTES_FILE} was not written by the notes install, so it is the project's own: the install leaves it byte for "
+                f'byte as it is (with --force it is moved to {NOTES_MOVED_FILE} instead).')
+    if fate == 'current':
+        return (f"{NOTES_FILE} is already the package's (an earlier install got that far), so the install finishes in place; "
+                f'{NOTES_MOVED_FILE} is left as it is.')
+    return f"{NOTES_FILE} is missing, so the package's is written."
+
+
+def notes_installed(target):
+    """The install record of a directory whose tier is notes, or None."""
+    record_path = target / GUIDANCE_FILE
+    record = load_json_file(record_path) if record_path.is_file() else {}
+    return record if (record.get('installed') or {}).get('tier') == NOTES_TIER else None
+
+
+def notes_created(record):
+    """The files of a notes install record that the notes installer wrote itself (none for a record that does not say)."""
+    return {e['path'] for e in record.get('files', []) if e.get('created')}
+
+
+def build_notes_record(manifest, tools, source, files, created):
+    """The install record of a notes install. `created` names the files the notes installer wrote itself: an AGENTS.md it
+    skipped because the project already had one is the project's, and an upgrade must not take it over."""
+    return {
+        'version': manifest['version'],
+        'installed_from': source,
+        'installed': {'tier': NOTES_TIER, 'features': [], 'modules': [NOTES_MODULE], 'tools': tools},
+        'module_files': {NOTES_MODULE: sorted(files)},
+        'agents_blocks': {},
+        'guardrail_checks': [],
+        'files': [{'path': path, 'kind': 'notes' if path == NOTES_FILE else 'entry',
+                   'sha256': hashlib.sha256(text.encode()).hexdigest(), 'created': path in created} for path, text in files.items()],
+        'uninstalled': [e['path'] for e in manifest['files']],
+    }
+
+
+def select_tools(manifest, tools, previous):
+    unknown = [t for t in tools if t not in manifest.get('tools', {})]
+    if unknown:
+        sys.exit(f"Unknown tool(s): {', '.join(unknown)}; choose from {', '.join(manifest.get('tools', {}))}")
+    return sorted(set(tools) | set(previous.get('tools', []))) if tools or previous.get('tools') else sorted(manifest.get('tools', {}))
+
+
+def install_notes(manifest, target, force, tools, dry_run, prev_doc, previous):
+    """Install the notes tier: the notes file and its tool pointers, never over an existing file without --force."""
+    chosen = select_tools(manifest, tools, previous)
+    files = notes_files(manifest, chosen)
+    check_target_containment(target, [*files, GUIDANCE_FILE])
+    copied, refreshed, skipped = [], [], []
+    for path, text in files.items():
+        dest = target / path
+        if dest.exists() and not force:
+            skipped.append(path)
+            continue
+        if not dry_run:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(text)
+        copied.append(path)
+    recorded = notes_created(prev_doc) if previous.get('tier') == NOTES_TIER else set()
+    created = ((set() if force else recorded) | set(copied)) & set(files)  # `copied` holds only what this run wrote so far
+    record_dest = target / GUIDANCE_FILE
+    record_exists = record_dest.exists()
+    if (not record_exists or force or previous.get('tier') != NOTES_TIER or chosen != sorted(previous.get('tools', []))
+            or created != recorded):
+        source = prev_doc.get('installed_from') if (record_exists and not force) else None
+        if not dry_run:
+            record_dest.write_text(json.dumps(build_notes_record(manifest, chosen, source or source_identity(), files, created),
+                                              indent=2) + '\n')
+        (copied if (not record_exists or force) else refreshed).append(GUIDANCE_FILE)
+    else:
+        skipped.append(GUIDANCE_FILE)
+
+    notes_path, pointer = target / NOTES_FILE, target / NOTES_POINTER[0]
+    advice = []
+    if NOTES_FILE in skipped and previous.get('tier') != NOTES_TIER and notes_path.read_text() != files[NOTES_FILE]:
+        advice.append(f'{NOTES_FILE} already exists and was not written; add the notes lines to it by hand, or use --force to replace it.')
+    if NOTES_POINTER[0] in files and NOTES_POINTER[0] in skipped and '@AGENTS.md' not in pointer.read_text(errors='replace'):
+        advice.append(f'{NOTES_POINTER[0]} exists without an @AGENTS.md import, so Claude Code will not load the notes; add that line to it.')
+    if dry_run:
+        print(f"Would install modules: {NOTES_MODULE} (tier {NOTES_TIER}); tools: {', '.join(chosen)}")
+        print(f'Would copy {len(copied)} files into {target}' + (':\n  ' + '\n  '.join(copied) if copied else '.'))
+        if refreshed:
+            print(f'Would refresh {len(refreshed)} existing files in place:\n  ' + '\n  '.join(refreshed))
+        if skipped:
+            print(f'Would skip {len(skipped)} unchanged existing files.')
+        print('\n'.join(advice + ['Nothing was written (--dry-run).']))
+        return
+    print(f"Installed modules: {NOTES_MODULE} (tier {NOTES_TIER}); tools: {', '.join(manifest['tools'][t]['name'] for t in chosen)}")
+    print(f'Copied {len(copied)} files into {target}.')
+    if refreshed:
+        print(f'Refreshed {len(refreshed)} existing files in place:\n  ' + '\n  '.join(refreshed))
+    if skipped:
+        print('Skipped existing files:\n  ' + '\n  '.join(skipped))
+    if advice:
+        print('\n'.join(advice))
+    left = len(PLACEHOLDER.findall(prose(notes_path.read_text()))) if notes_path.is_file() else 0
+    print((f'Next: fill the {left} placeholders in {NOTES_FILE} and delete the lines that do not apply. ' if left
+           else f'Next: the placeholders in {NOTES_FILE} are filled. ')
+          + f'To adopt the package later, run: python3 {root / "manage.py"} --install {target} --tier prototype (or a higher tier); '
+          + (f"it moves this {NOTES_FILE}, unchanged, to {NOTES_MOVED_FILE} and installs the package's; you then move the values "
+             f'into PROJECT_PROFILE.md and delete {NOTES_MOVED_FILE}.' if NOTES_FILE in created
+             else f'your own {NOTES_FILE}, which this install did not write, is then left exactly as it is '
+                  f'(with --force it is moved to {NOTES_MOVED_FILE} instead).'))
+
+
+def verify_notes(manifest, target, require=None):
+    """Structural check of a notes install, which has no scripts/verify.py. Returns the exit status."""
+    record = notes_installed(target)
+    installed = record.get('installed', {})
+    tools = set(installed.get('tools') or manifest.get('tools', {}))
+    errors = []
+    notes_path, pointer = target / NOTES_FILE, target / NOTES_POINTER[0]
+    if not notes_path.is_file():
+        errors.append(f'{NOTES_FILE} is missing; restore it or reinstall with manage.py --install --tier {NOTES_TIER}')
+    if for_tools(manifest, NOTES_POINTER[0], tools) and (not pointer.is_file() or '@AGENTS.md' not in pointer.read_text(errors='replace')):
+        errors.append(f'{NOTES_POINTER[0]} is missing or does not import @AGENTS.md, so Claude Code will not load the notes')
+    left = len(PLACEHOLDER.findall(prose(notes_path.read_text()))) if notes_path.is_file() else 0
+    if require and left:
+        errors.append(f'{left} placeholders remain in {NOTES_FILE}; fill them or delete the lines that do not apply')
+    if errors:
+        print('\n'.join(errors))
+        print(f'FAIL (notes install): {len(errors)} problem(s).')
+        return 1
+    print(f'PASS (notes install): {NOTES_FILE} and its tool pointers are present; the notes tier installs no verifier or registers.')
+    print(f'Placeholders: {left} remain in {NOTES_FILE}.')
+    return 0
 
 
 def add_profile_rows(profile, manifest, modules, write=True):
@@ -863,7 +1244,8 @@ def add_release_profile_section(profile, modules, write=True):
     return False
 
 
-def build_guidance_record(manifest, tier, features, modules, tools, source, wanted_entries, agents_path=None, tracked_blocks=None):
+def build_guidance_record(manifest, tier, features, modules, tools, source, wanted_entries, agents_path=None, tracked_blocks=None,
+                          owned=()):
     required = set(manifest['tiers'].get(tier or '', [])) | {
         m for f in features for m in manifest['features'].get(f, [])}
     module_files = {
@@ -875,7 +1257,8 @@ def build_guidance_record(manifest, tier, features, modules, tools, source, want
     for e in wanted_entries:
         eff = effective(e['path'], packaged_text(manifest, e['path']), manifest, set(modules))
         sha = hashlib.sha256(eff.encode()).hexdigest() if eff is not None else e.get('sha256')
-        file_entries.append({'path': e['path'], 'kind': e.get('kind', ''), 'sha256': sha})
+        file_entries.append({'path': e['path'], 'kind': e.get('kind', ''), 'sha256': sha,
+                             **({'created': False} if e['path'] in owned else {})})  # not written by the install: the project's own
     text = read_agents(Path(agents_path)) if agents_path is not None else None
     if text is not None or tracked_blocks is not None:
         blocks = tracked_agents_blocks(manifest, modules, text or '', tracked_blocks or ())
@@ -915,50 +1298,84 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
     if prev_legacy and not force:
         sys.exit(f'{target} has a legacy {LEGACY_MANIFEST} install; run --plan-upgrade {target} to migrate '
                  'and retire obsolete files (--force only overwrites matching files without removing legacy layout files)')
-    if not prev_legacy and not force and (target / GUIDANCE_FILE).is_file():
+    prev_tier = previous.get('tier')
+    # A notes install holds no package files, so there is nothing to mix with another checkout's: only its notes file is at stake.
+    from_notes = prev_tier == NOTES_TIER and not prev_legacy
+    if not prev_legacy and not force and not from_notes and (target / GUIDANCE_FILE).is_file():
         prev_commit = prev_doc.get('installed_from', {}).get('commit')
         cur_commit = source_identity().get('commit')
         if cur_commit not in (None, '', 'unknown') and prev_commit not in (None, '', 'unknown') and prev_commit != cur_commit:
             sys.exit(f'{target} was installed from {prev_commit[:12]}, but this checkout is {cur_commit[:12]}; '
                      f'run --plan-upgrade {target} first before adding modules or tools')
-    prev_tier = previous.get('tier')
     if (tier and prev_tier in manifest.get('tiers', {}) and tier in manifest['tiers']
             and set(manifest['tiers'][tier]) < set(manifest['tiers'][prev_tier])):
         sys.exit(f"{target} already has tier '{prev_tier}' installed; --install only adds modules "
                  f"and cannot downgrade to '{tier}' (higher-tier modules would remain installed)")
-    prev_modules = set(previous.get('modules', []))
+    if tier == NOTES_TIER and set(previous.get('modules', [])) - {NOTES_MODULE}:
+        sys.exit(f"{target} already has {f'tier {prev_tier!r}' if prev_tier else 'package modules'} installed; --install only adds "
+                 f"modules and cannot downgrade to '{tier}' (the package's rules and files would remain installed)")
+    if tier == NOTES_TIER or (from_notes and not (tier or everything)):
+        if features:
+            sys.exit(f"The {NOTES_TIER} tier takes no features; choose a package tier first "
+                     f"(--install {target} --tier prototype moves your notes file to {NOTES_MOVED_FILE})")
+        install_notes(manifest, target, force, tools, dry_run, prev_doc, previous)
+        return
+    prev_modules = set(previous.get('modules', [])) - {NOTES_MODULE}  # a package tier replaces the notes tier
     if prev_legacy:
         prev_modules = {m for old in prev_modules for m in V3_MODULE_MAP.get(old, ())} & set(manifest['modules'])
     if not (tier or everything or prev_modules):
         sys.exit(tier_choice(manifest, target))
     modules = sorted(set(resolve_modules(manifest, tier, list(features), everything)) | prev_modules)
     all_features = sorted((set(features) | {f for f in previous.get('features', []) if f in manifest['features']}))
-    unknown = [t for t in tools if t not in manifest.get('tools', {})]
-    if unknown:
-        sys.exit(f"Unknown tool(s): {', '.join(unknown)}; choose from {', '.join(manifest.get('tools', {}))}")
-    chosen = sorted(set(tools) | set(previous.get('tools', []))) if tools or previous.get('tools') else sorted(manifest.get('tools', {}))
+    chosen = select_tools(manifest, tools, previous)
     wanted_entries = [e for e in manifest['files'] if in_modules(e, modules) and for_tools(manifest, e['path'], chosen)]
     wanted = [e['path'] for e in wanted_entries]
-    check_target_containment(target, [*wanted, 'README.md', GUIDANCE_FILE])
-    chosen_tier = tier or previous.get('tier')
-    copied, refreshed, skipped = [], [], []
     agents_target = target / 'AGENTS.md'
+    # What happens to the AGENTS.md of a notes install is decided here, from whole files and the install record, before
+    # anything is written: the notes file is never read for its contents (see notes_agents_fate).
+    agents_fate, resumed = None, False
+    package_agents = effective('AGENTS.md', packaged_text(manifest, 'AGENTS.md'), manifest, set(modules)).encode() if 'AGENTS.md' in wanted else None
+    if from_notes and 'AGENTS.md' in wanted:
+        agents_fate = notes_agents_fate(target, prev_doc, force, manifest)
+        if agents_fate == 'move':
+            moved = notes_moved_state(target)
+            if moved == 'other':
+                sys.exit(notes_in_the_way(target))
+            resumed = moved == 'copy'
+    elif not (force or prev_legacy) and 'AGENTS.md' in wanted and agents_target.is_file() and 'AGENTS.md' in project_owned(prev_doc):
+        agents_fate = 'keep'  # the record says it is the project's own, and that outlives the install that recorded it
+    check_target_containment(target, [*wanted, 'README.md', GUIDANCE_FILE, *([NOTES_MOVED_FILE] if agents_fate == 'move' else [])])
+    chosen_tier = tier or (None if from_notes else previous.get('tier'))
+    copied, refreshed, skipped = [], [], []
     agents_text = None if force else read_agents(agents_target)
-    custom_agents = agents_text is not None and not any(agents_table_spans(agents_text))
     profile_target = target / 'PROJECT_PROFILE.md'
     profile_rows = []
+    custom_agents = agents_fate == 'keep' or (agents_fate is None and agents_text is not None
+                                              and not any(agents_table_spans(agents_text)))
+
+    def write_packaged(path):
+        dest = target / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        raw = packaged_text(manifest, path)
+        eff = effective(path, raw, manifest, set(modules))
+        if eff != raw:
+            dest.write_text(eff)
+        else:
+            shutil.copy2(root / path, dest)
 
     for path in wanted:
         dest = target / path
+        if path == 'AGENTS.md' and agents_fate in ('keep', 'replace', 'move', 'current'):
+            # This AGENTS.md is not refreshed in place, so no marked block in it is regenerated: it stays as it is ('keep'),
+            # or the package's replaces it as the last write of the install (below).
+            if agents_fate == 'keep' or (agents_fate == 'current' and dest.read_bytes() == package_agents):
+                skipped.append(path)
+            else:
+                (refreshed if agents_fate == 'current' else copied).append(path)
+            continue
         if not dest.exists() or force:
             if not dry_run:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                raw = packaged_text(manifest, path)
-                eff = effective(path, raw, manifest, set(modules))
-                if eff != raw:
-                    dest.write_text(eff)
-                else:
-                    shutil.copy2(root / path, dest)
+                write_packaged(path)
             copied.append(path)
             continue
 
@@ -992,24 +1409,39 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
             (target / 'README.md').write_text(f'# {target.name}\n\nProject overview and usage.\n')
         copied.append('README.md')
 
+    # The two writes that touch the notes come last, after every other file, so an install that fails on another file leaves
+    # the notes AGENTS.md as it was and can be run again. A run that dies between them leaves NOTES.md holding the notes and
+    # AGENTS.md still the notes (or the package's); running it again finishes the job (notes_moved_state, 'current').
+    if not dry_run and (agents_fate in ('replace', 'move') or (agents_fate == 'current' and agents_target.read_bytes() != package_agents)):
+        if agents_fate == 'move' and not resumed:
+            move_notes_aside(agents_target, target / NOTES_MOVED_FILE)
+        write_file_atomically(agents_target, package_agents)
+    notes_report = (notes_adoption_report(agents_fate, dry_run, resumed, os.path.lexists(target / NOTES_MOVED_FILE))
+                    if agents_fate else [])
+
     record_dest = target / GUIDANCE_FILE
     record_exists = record_dest.exists()
     meta_changed = (not record_exists or force or chosen_tier != previous.get('tier')
-                    or modules != sorted(prev_modules) or chosen != sorted(previous.get('tools', [])))
+                    or modules != sorted(prev_modules) or chosen != sorted(previous.get('tools', []))
+                    or (agents_fate == 'keep') != ('AGENTS.md' in project_owned(prev_doc)))
     if meta_changed:
-        source = prev_doc.get('installed_from') if (record_exists and not force) else source_identity()
+        source = prev_doc.get('installed_from') if (record_exists and not force and not from_notes) else source_identity()
         tracked = prev_doc.get('agents_blocks')
+        agents_path = None if (dry_run and not agents_target.exists()) else agents_target
+        tracked_blocks = tracked if not force and isinstance(tracked, dict) else None
+        if agents_fate == 'keep':  # left alone, so no generated table in it is the package's to track
+            agents_path, tracked_blocks = None, {}
         record = build_guidance_record(
             manifest, chosen_tier, all_features, modules, chosen, source or source_identity(),
-            wanted_entries, agents_path=None if (dry_run and not agents_target.exists()) else agents_target,
-            tracked_blocks=tracked if not force and isinstance(tracked, dict) else None)
+            wanted_entries, agents_path=agents_path, tracked_blocks=tracked_blocks,
+            owned={'AGENTS.md'} if agents_fate == 'keep' else ())
         if not dry_run:
             record_dest.write_text(json.dumps(record, indent=2) + '\n')
         (copied if (not record_exists or force) else refreshed).append(GUIDANCE_FILE)
     else:
         tracked = prev_doc.get('agents_blocks')
         blocks = (tracked_agents_blocks(manifest, modules, read_agents(agents_target) or '', tracked)
-                  if isinstance(tracked, dict) else None)
+                  if isinstance(tracked, dict) and agents_fate != 'keep' else None)
         if blocks is not None and blocks != tracked:
             if not dry_run:
                 updated = {**prev_doc, 'agents_blocks': blocks}
@@ -1026,6 +1458,8 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
             print(f'Would refresh {len(refreshed)} existing files in place:\n  ' + '\n  '.join(refreshed))
         if skipped:
             print(f'Would skip {len(skipped)} unchanged existing files.')
+        if notes_report:
+            print('\n'.join(notes_report))
         if custom_agents:
             print('Would preserve project-managed AGENTS.md without installing the package rules or tables.')
         print('Nothing was written (--dry-run).')
@@ -1040,6 +1474,8 @@ def install(manifest, target, force, tier=None, features=(), everything=False, d
         print(f'Refreshed {len(refreshed)} existing files in place:\n  ' + '\n  '.join(refreshed))
     if skipped:
         print('Skipped existing files:\n  ' + '\n  '.join(skipped))
+    if notes_report:
+        print('\n'.join(notes_report))
     if custom_agents:
         print('Preserved project-managed AGENTS.md without installing the package rules or tables. '
               'To adopt them, merge the rules and generated blocks by hand, then run manage.py --sync DIR. '
@@ -1093,6 +1529,13 @@ def plan_upgrade(manifest, target, patch=None):
     if patch and Path(patch).resolve().is_relative_to(target):
         sys.exit('Write the patch outside the project, so planning changes nothing in it.')
     record, raw_modules, base_commit, is_v3, old_record_text = project_record(target, manifest)
+    if not is_v3 and (record.get('installed') or {}).get('tier') == NOTES_TIER:
+        print(f"{target} has the {NOTES_TIER} tier: its {NOTES_FILE} holds the project's own notes and the package keeps no file "
+              'of it up to date, so there is nothing to upgrade and nothing was written'
+              + (' (no patch either)' if patch else '') + '. To adopt the package, preview with: '
+              f'python3 {root / "manage.py"} --install {target} --tier prototype --dry-run (or a higher tier); '
+              + notes_adoption_plan(target, record, manifest))
+        return
     if is_v3:
         modules = {m for old_m in raw_modules for m in V3_MODULE_MAP.get(old_m, ())} & set(manifest['modules'])
     else:
@@ -1105,6 +1548,7 @@ def plan_upgrade(manifest, target, patch=None):
     have_base = bool(base_commit and package_git('cat-file', '-e', f'{base_commit}^{{commit}}') is not None)
     source = source_identity()
     rows, diffs, blocked, agents_patch_text, merged_texts = [], [], [], None, {}
+    owned = project_owned(record) & {'AGENTS.md'} if not is_v3 and (target / 'AGENTS.md').is_file() else set()
 
     def base_text(path):
         text = package_git('show', f'{base_commit}:{path}') if have_base else None
@@ -1122,6 +1566,11 @@ def plan_upgrade(manifest, target, patch=None):
             old = mine if same_base else None
         upstream = (new != old or old is None) if path in baseline else True
         modified = mine != old if path in baseline and old is not None else None
+        if path in owned:  # recorded as the project's own at install: never patched, merged or replaced
+            if upstream and mine != new:
+                rows.append(('review', path, kind, "the project's own, as recorded at install; the package's changes are not patched in, "
+                                                   'merge them by hand'))
+            continue
         if mine == new:
             if new is not None:
                 rows.append(('keep', path, kind, ''))
@@ -1203,7 +1652,7 @@ def plan_upgrade(manifest, target, patch=None):
         if agents_patch_text is not None:
             tracked |= {name for name, *_ in agents_table_spans(agents_patch_text)}
     proposed = build_guidance_record(manifest, installed.get('tier'), features, sorted(modules), sorted(tools),
-                                     source, wanted_entries, tracked_blocks=tracked)
+                                     source, wanted_entries, tracked_blocks=tracked, owned=owned)
     proposed_text = json.dumps(proposed, indent=2) + '\n'
     if is_v3:
         rows.append(('remove', LEGACY_MANIFEST, 'manifest', f'replaced by {GUIDANCE_FILE}'))
@@ -1276,7 +1725,19 @@ def check_upgrade(manifest, target, since='HEAD'):
         return r.stdout
 
     before_files = [p for p in git('ls-tree', '-r', '-z', '--name-only', since).split('\0') if p]
-    shown = lambda p: subprocess.run(['git', '-C', str(target), 'show', f'{since}:{p}'], capture_output=True, text=True).stdout
+    listed = set(before_files)
+
+    def show(path, text):
+        """A file of the baseline, by its path from the project (`./`), which is not its path from the repository root when the
+        project is a subdirectory. A file the baseline does not list is empty; one it lists but git cannot read is an error."""
+        if path not in listed:
+            return '' if text else b''
+        r = subprocess.run(['git', '-C', str(target), 'show', f'{since}:./{path}'], capture_output=True, text=text)
+        if r.returncode:
+            sys.exit(f'git show {since}:./{path} failed in {target}: ' + (r.stderr if text else r.stderr.decode(errors='replace')).strip())
+        return r.stdout
+    shown = lambda p: show(p, True)
+    shown_bytes = lambda p: show(p, False)
     now_files = [p for p in git('ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0') if p and (target / p).is_file()]
     now_docs = '\n'.join((target / p).read_text(errors='replace') for p in now_files if p.endswith('.md'))
     problems = []
@@ -1325,8 +1786,29 @@ def check_upgrade(manifest, target, since='HEAD'):
     is_v3 = not raw_g and bool(raw_l)
     commit = record.get('installed_from', {}).get('commit')
     modules = set(record.get('installed', {}).get('modules') or v2_modules(record.get('modules') or manifest['modules']))
-    packaged = [e['path'] for e in record.get('files', []) if e['path'] in before_files
+    # A notes install's AGENTS.md is the project's own: there is no packaged text to compare it with, and nothing in it is
+    # parsed. Whole files only: it must now be byte for byte in NOTES.md (where an upgrade moves it) or still be AGENTS.md
+    # (the project's own, left alone), unless it was the untouched template, which held nothing of the project's.
+    notes_before = (record.get('installed') or {}).get('tier') == NOTES_TIER
+    packaged = [e['path'] for e in record.get('files', []) if e['path'] in before_files and not notes_before
                 and (e.get('kind') not in FILLED_KINDS or e['path'] == 'AGENTS.md')]
+    if notes_before and NOTES_FILE in before_files:
+        old_notes = shown_bytes(NOTES_FILE)
+        held = any((target / name).is_file() and (target / name).read_bytes() == old_notes for name in (NOTES_MOVED_FILE, NOTES_FILE))
+        if not held and old_notes != notes_template().encode():
+            problems.append(f"{NOTES_FILE} at {since} held the project's notes, but neither {NOTES_MOVED_FILE} nor {NOTES_FILE} is "
+                            f'byte-identical to it now. An upgrade from the notes tier moves the file whole to {NOTES_MOVED_FILE}; '
+                            f'run this check before {NOTES_MOVED_FILE} is edited or deleted.')
+    pointer = NOTES_POINTER[0]
+    if notes_before and pointer in before_files and any(e['path'] == pointer for e in record.get('files', [])):
+        # The notes install's tool pointer: a project's own lines in it, which the notes installer did not write, are not the
+        # package's to replace, so any that are gone from the file now are reported.
+        written = {l.strip() for l in NOTES_POINTER[1].splitlines()}
+        now_lines = {l.strip() for l in (target / pointer).read_text(errors='replace').splitlines()} if (target / pointer).is_file() else set()
+        gone = [l.strip() for l in shown(pointer).splitlines() if l.strip() and l.strip() not in written and l.strip() not in now_lines]
+        if gone:
+            problems.append(f"{pointer}: {len(gone)} of the project's own line(s) in the notes pointer at {since} are no longer in it, "
+                            f'first: {gone[0][:80]}. An upgrade replaced the file; put them back.')
     flat = lambda text: ' '.join(text.split())
     hashes = {e['path']: e.get('sha256') for e in record.get('files', [])}
     unchecked = []
@@ -1460,6 +1942,24 @@ def check_modules(manifest, errors):
                 errors.append(f'{path}: adapter module {module!r} differs from its procedure {procedure} ({modules_of.get(procedure)!r})')
 
 
+def check_notes(manifest, errors):
+    """The notes tier stays a tier of its own and keeps one vocabulary with the profile its values are moved into."""
+    if manifest.get('tiers', {}).get(NOTES_TIER) != [NOTES_MODULE] or NOTES_MODULE not in manifest.get('modules', {}):
+        errors.append(f'The manifest must declare the {NOTES_MODULE} module and a {NOTES_TIER} tier of just that module')
+    if any(e.get('module') == NOTES_MODULE for e in manifest['files']):
+        errors.append(f'The {NOTES_MODULE} module has no packaged files: manage.py generates them from the notes table')
+    known = {key for _, rows in NOTES_SECTIONS for key, *_ in rows} | set(NOTES_ENVIRONMENT_KEYS)
+    placed = ''.join((root / p).read_text() for p in NOTES_PROFILE_PATHS if (root / p).is_file())
+    for key in sorted(known | set(NOTES_TIER_KEYS) | set(NOTES_PACKAGE_ONLY)):
+        if not re.search(r'\{\{' + re.escape(key) + r'[:}]', placed):
+            errors.append(f'The notes table names {key}, which no placeholder in {" or ".join(NOTES_PROFILE_PATHS)} uses')
+    for key in NOTES_TIER_KEYS:
+        if key not in known:
+            errors.append(f'The {NOTES_TIER} tier lists {key}, which the notes table does not have')
+    if notes_template().count('{{') != len(NOTES_TIER_KEYS):
+        errors.append(f'The {NOTES_TIER} tier template must hold one placeholder for each of its {len(NOTES_TIER_KEYS)} lines')
+
+
 def check_adapters(manifest, errors, tools=None, template=False):
     expected = expected_adapters(manifest, errors, tools, template)
     for path in existing_adapters(manifest, tools, template) - expected.keys():
@@ -1535,6 +2035,7 @@ def run_template_checks(manifest, errors, require=None):
                     errors.append(f"{path} lacks the {rule['module']} guardrail that asks before you {rule['action']}")
 
     check_modules(manifest, errors)
+    check_notes(manifest, errors)
     listed = {e['path']: e for e in manifest['files']}
     team = active_roles(manifest, True)
     maintainer_agents = set(expected_agents(manifest, [], None, team)) if team else set()
@@ -1578,6 +2079,7 @@ def run_template_checks(manifest, errors, require=None):
 
 
 def main():
+    manifest = json.loads(manifest_path.read_text())
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--template', action='store_true', help='force template mode')
@@ -1585,11 +2087,12 @@ def main():
     parser.add_argument('--require', choices=['code', 'release'], help='fail if placeholders remain at this stage')
     parser.add_argument('--install', metavar='DIR', help='copy packaged files into a project directory')
     parser.add_argument('--force', action='store_true', help='with --install, overwrite existing files')
-    parser.add_argument('--tier', choices=['prototype', 'internal', 'production', 'enterprise'],
-                        help='with --install, install the core plus the modules this tier requires')
+    parser.add_argument('--tier', choices=list(manifest['tiers']),
+                        help=f'with --install, install the core plus the modules this tier requires '
+                             f'({NOTES_TIER}: only an AGENTS.md of project facts and its tool pointers)')
     parser.add_argument('--features', default='', help='with --install, comma-separated features: release-review, ui, ui-design, stack-go, stack-rust, stack-react-native, embedded')
     parser.add_argument('--tools', default='', help='with --install, comma-separated tools: claude, codex, antigravity, copilot (default all)')
-    parser.add_argument('--all', action='store_true', help='with --install, every module except enterprise, ui-design & embedded')
+    parser.add_argument('--all', action='store_true', help=f'with --install, every module except {v2_exclusions()}')
     parser.add_argument('--dry-run', action='store_true', help='with --install, list what would be copied and write nothing')
     parser.add_argument('--plan-upgrade', metavar='DIR', help='plan upgrading an installed project to this package; writes nothing there')
     parser.add_argument('--patch', metavar='FILE', help='with --plan-upgrade, write the proposed git-apply patch outside the project')
@@ -1602,13 +2105,14 @@ def main():
 
     if args.project:
         proj = Path(args.project).resolve()
+        if notes_installed(proj):  # the recorded tier decides: the notes tier installs no verifier, so one found here is the project's own
+            sys.exit(verify_notes(manifest, proj, args.require))
         verifier = proj / 'scripts' / 'verify.py'
         if not verifier.is_file():
             sys.exit(f'{proj} has no scripts/verify.py')
         cmd = [sys.executable, str(verifier)] + (['--require', args.require] if args.require else [])
         sys.exit(subprocess.run(cmd).returncode)
 
-    manifest = json.loads(manifest_path.read_text())
     template = args.template or (root / 'MAINTAINING.md').exists()
     errors = []
 

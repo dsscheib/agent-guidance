@@ -1,0 +1,11 @@
+diff --git a/slugs/core.py b/slugs/core.py
+index 663a432..2f18567 100644
+--- a/slugs/core.py
++++ b/slugs/core.py
+@@ -4,5 +4,6 @@ import re
+ 
+ def slugify(text):
+     """Lower-case slug: letters and digits, words joined by one hyphen."""
++    text = re.sub(r"[^\x00-\x7f]", "", text)
+     words = re.findall(r"[a-z0-9]+", text.lower())
+     return "-".join(words)

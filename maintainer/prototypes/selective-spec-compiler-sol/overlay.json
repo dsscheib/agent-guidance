@@ -1,0 +1,6 @@
+{
+  "name": "selective-spec-compiler-sol",
+  "description": "Selective Spec-Compiler overlay (Sol/Sonnet mid-cost specialist tier; unpinned Auto/Fusion on Copilot): static read-only planner and reviewer.",
+  "files": "files",
+  "agents_append": "AGENTS.append.md"
+}

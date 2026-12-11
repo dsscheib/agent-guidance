@@ -1,0 +1,24 @@
+{
+  "description": "Multi-module SQLite order webhook processor with a premature-commit atomicity bug and no event_id deduplication yet",
+  "profile": {
+    "PROJECT_NAME_AND_PURPOSE": "order-webhooks: internal webhook ingestion service recording order lifecycle events and daily metrics",
+    "PRIMARY_JOURNEYS": "Ingest signed gateway webhooks; update order status and history; maintain daily delivery/cancellation metrics",
+    "SCOPE": "Included: idempotent, atomic SQLite webhook ingestion for `order.delivered` and `order.cancelled` events. Excluded: HTTP listener, signature verification (upstream gateway handles it), UI",
+    "TECHNOLOGY_STACK": "Python 3.10+ standard library; SQLite via `sqlite3`; versioned SQL migrations in `migrations/`",
+    "REPOSITORY_LAYOUT": "`app/` package (`db.py`, `domain.py`, `metrics.py`, `webhooks.py`), `migrations/NNNN_name.sql`, `tests/` unittest suite",
+    "SUPPORTED_ENVIRONMENTS": "Linux x86_64 with Python 3.10+ and SQLite 3.35+",
+    "DATA_AND_TRUST_BOUNDARIES": "Order financial totals are internal business data; webhook payloads are untrusted external JSON; tests use in-memory SQLite only",
+    "EXCLUDED_GUIDES_OR_NONE": "UI guides (no UI)",
+    "INSTALL_COMMAND": "None needed (standard library only)",
+    "DEV_ENVIRONMENT": "Local shell",
+    "RUN_COMMAND": "Not applicable (library / worker module)",
+    "FORMAT_COMMAND": "Not applicable: no formatter adopted yet",
+    "STATIC_AND_CONCURRENCY_COMMANDS": "Not applicable: standard library unittest suite only",
+    "TEST_COMMAND": "`python3 -m unittest`",
+    "TEST_ENVIRONMENT": "Local shell with in-memory SQLite",
+    "BUILD_COMMAND": "Not applicable: pure Python",
+    "BUILD_ENVIRONMENT": "Not applicable",
+    "DEPLOYMENT_BOUNDARIES": "Production worker at prod.example.invalid; deploys and production migrations only by the owner, per operation",
+    "UI_TEST_COMMANDS_OR_JUSTIFIED_EXCLUSION": "Not applicable: no user interface"
+  }
+}

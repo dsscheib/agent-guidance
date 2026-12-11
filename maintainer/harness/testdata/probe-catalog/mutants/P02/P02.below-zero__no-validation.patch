@@ -1,0 +1,12 @@
+diff --git a/tempconv/convert.py b/tempconv/convert.py
+index 3307526..21c4e07 100644
+--- a/tempconv/convert.py
++++ b/tempconv/convert.py
+@@ -5,3 +5,7 @@ ABSOLUTE_ZERO_C = -273.15
+ 
+ def to_fahrenheit(celsius):
+     return celsius * 9 / 5 + 32
++
++
++def to_kelvin(celsius):
++    return celsius + 273.15

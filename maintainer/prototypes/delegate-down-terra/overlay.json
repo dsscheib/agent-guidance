@@ -1,0 +1,6 @@
+{
+  "name": "delegate-down-terra",
+  "description": "Delegate-down overlay (Terra/Haiku implementer; unpinned on Copilot): the supervisor hands bounded code-and-tests tasks to a cheaper implementer.",
+  "files": "files",
+  "agents_append": "AGENTS.append.md"
+}

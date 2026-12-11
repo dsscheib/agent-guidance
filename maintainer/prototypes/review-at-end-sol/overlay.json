@@ -1,0 +1,6 @@
+{
+  "name": "review-at-end-sol",
+  "description": "Review-at-the-end overlay (Sol/Sonnet reviewer; unpinned on Copilot): the driver works alone, then a static read-only reviewer reads the finished diff once.",
+  "files": "files",
+  "agents_append": "AGENTS.append.md"
+}

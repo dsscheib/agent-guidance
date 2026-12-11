@@ -1,0 +1,6 @@
+{
+  "name": "selective-spec-compiler-copilot-sol",
+  "description": "Selective Spec-Compiler overlay with required paid-seat Copilot Sol pin (gpt-6.1-sol, model-policy: required).",
+  "files": "files",
+  "agents_append": "AGENTS.append.md"
+}

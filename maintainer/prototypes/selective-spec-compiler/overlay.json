@@ -1,0 +1,6 @@
+{
+  "name": "selective-spec-compiler",
+  "description": "Selective Spec-Compiler overlay (Astra/Opus specialist tier; unpinned Auto/Fusion on Copilot): static read-only planner and reviewer.",
+  "files": "files",
+  "agents_append": "AGENTS.append.md"
+}

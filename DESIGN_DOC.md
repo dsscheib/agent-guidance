@@ -31,7 +31,7 @@ Keep internal IDs separate from mutable display names, define exact units/precis
 ## Persistent model and migrations
 {{IDENTITIES_RELATIONSHIPS_CONSTRAINTS_AND_LIFECYCLE}}
 
-Version migrations and rehearse schema upgrades on isolated synthetic data; reviewed migrations own the live schema.
+Version schema changes in the project's migrations directory (never ad-hoc inline DDL where migrations exist) and rehearse upgrades on isolated synthetic data; reviewed migrations own the live schema.
 
 ## Security and operations
 {{TRUST_BOUNDARIES_CONFIGURATION_AND_LIMITATIONS}}

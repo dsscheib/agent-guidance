@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tier-aware install, verifier, selective-skill, agent-team interop, and upgrade tests (v4.0)."""
 from pathlib import Path
-import ast, json, os, re, runpy, shutil, subprocess, sys, tempfile, tomllib
+import ast, contextlib, io, json, os, re, runpy, shlex, shutil, subprocess, sys, tempfile, tomllib
 
 root = Path(__file__).resolve().parent.parent
 manifest = json.loads((root / 'PACKAGE_MANIFEST.json').read_text())
@@ -848,6 +848,17 @@ def case_tools_and_default_and_broken(tmp):
     expect('enterprise' not in mods_all and 'ui-design' not in mods_all and 'embedded' not in mods_all
            and 'release-review' in mods_all and 'ui' in mods_all,
            f'--all modules unexpected: {sorted(mods_all)}')
+    # The opt-in stack profile and the notes module stay out of --all, and the help and the chooser say so from one list.
+    opt_in = ('notes', 'enterprise', 'ui-design', 'embedded', 'stack-react-native')
+    expect(not set(opt_in) & mods_all, f'--all must leave out {sorted(set(opt_in) & mods_all)}')
+    expect(manage_names()['NOT_IN_V2'] == opt_in, 'the --all exclusion list changed; update this test with its help text')
+    wide = subprocess.run([sys.executable, '-B', str(root / 'manage.py'), '--help'], capture_output=True, text=True,
+                          env={**os.environ, 'COLUMNS': '1000'})  # so that argparse does not wrap a name at its hyphen
+    helped = re.search(r'--all with --install, every module except (.*?) --dry-run', ' '.join(wide.stdout.split()))
+    chosen = re.search(r'The 2\.x set \(every module except (.*?)\): --all', ' '.join((r.stdout + r.stderr).split()))
+    for where, found in (('--all help', helped), ('the tier chooser', chosen)):
+        expect(found and found[1].replace(' & ', ', ').split(', ') == list(opt_in),
+               f'{where} must name exactly what --all leaves out, {", ".join(opt_in)}: {found and found[1]}')
 
     claude_only = tmp / 'claude-only'
     claude_only.mkdir()
@@ -1639,6 +1650,1188 @@ def case_reinstall_dry_run_and_refresh(tmp):
                f'{cmd_args[0]} must report invalid .guidance.json without traceback: ' + msg_brk)
 
 
+NOTES_INTRO = ('How this project works: its commands, how to use git here, what is in and out of scope, and what is still '
+               'undecided. Follow these when you change the code.')
+NOTES_LINES = (  # (section, label, profile key): the nine lines of the notes tier's AGENTS.md, in order
+    ('Project', 'Purpose and users', 'PROJECT_NAME_AND_PURPOSE'),
+    ('Project', 'Scope, exclusions and open decisions', 'SCOPE'),
+    ('Project', 'Languages, frameworks and storage', 'TECHNOLOGY_STACK'),
+    ('Commands', 'Install dependencies', 'INSTALL_COMMAND'),
+    ('Commands', 'Run locally', 'RUN_COMMAND'),
+    ('Commands', 'Tests', 'TEST_COMMAND'),
+    ('Git and review', 'Agent commits', 'AGENT_MAY_COMMIT'),
+    ('Git and review', 'Branches', 'BRANCH_POLICY'),
+    ('Git and review', 'Pushing, pull requests and merging', 'AGENT_REMOTE_POLICY'),
+)
+NOTES_ONLY_FILES = ['.guidance.json', 'AGENTS.md', 'CLAUDE.md']
+NOTES_ABSENT = ['PROJECT_PROFILE.md', 'README.md', 'scripts', 'docs', '.claude', '.codex', '.github', '.agents', 'DESIGN_DOC.md']
+# What the harness's notes arm rendered for these values before the renderer moved into manage.py (captured from that code).
+PINNED_NOTES_VALUES = {
+    'PROJECT_NAME_AND_PURPOSE': 'Ledger: a small invoicing tool for our team',
+    'OWNER': 'Dana Whitfield',
+    'PRIMARY_JOURNEYS': 'Create an invoice; mark it paid',
+    'SCOPE': 'Invoices only; payments are out of scope. Open: tax rounding',
+    'TECHNOLOGY_STACK': 'Python 3.12, SQLite',
+    'REPOSITORY_LAYOUT': 'src/ and tests/',
+    'SUPPORTED_ENVIRONMENTS': 'Linux and macOS',
+    'DATA_AND_TRUST_BOUNDARIES': 'Local files only',
+    'PROJECT_TIER': 'prototype',
+    'ADOPTED_PROFILES': 'none',
+    'EXCLUDED_GUIDES_OR_NONE': 'None',
+    'INSTALL_COMMAND': 'pip install -e .',
+    'RUN_COMMAND': 'python -m ledger',
+    'FORMAT_COMMAND': 'ruff format',
+    'STATIC_AND_CONCURRENCY_COMMANDS': 'ruff check',
+    'BUILD_COMMAND': 'Not applicable: no build step',
+    'TEST_COMMAND': 'python -m unittest',
+    'UI_TEST_COMMANDS_OR_JUSTIFIED_EXCLUSION': 'Not applicable: no UI',
+    'RECOVERY_TEST_COMMANDS': 'sh scripts/restore-check.sh',
+    'QUALIFICATION_COMMANDS': '   ',
+    'VERIFIER_COMMAND': 'make check',
+    'DEV_ENVIRONMENT': 'Local shell',
+    'TEST_ENVIRONMENT': 'CI container',
+    'BUILD_ENVIRONMENT': 'Not applicable: no build step',
+    'BROWSER_MATRIX': 'Not applicable',
+    'VERIFIER_ENVIRONMENT': 'CI container',
+    'AGENT_MAY_COMMIT': 'When asked',
+    'BRANCH_POLICY': 'Feature branches; never on main',
+    'COMMIT_CONVENTION': 'Conventional Commits',
+    'AGENT_REMOTE_POLICY': 'Never; the owner pushes',
+    'DEPLOYMENT_BOUNDARIES': 'Staging only',
+    'ACCESSIBILITY_TARGET': 'WCAG 2.2 AA',
+    'PERFORMANCE_BUDGETS': '200 ms p95',
+    'QUALIFICATION_PROTOCOL': '10k invoices, 5 users',
+    'RECOVERY_POLICY': 'RPO 1 day, keep 30 days',
+    'OPERATIONS_POLICY': 'Review monthly',
+    'TICKET_ID_PATTERN': 'LED-123',
+    'TRACKER_LOCATION': 'docs/OPEN_WORK.md',
+    'PRODUCT_OWNER': 'Dana Whitfield',
+    'APPROVERS': 'Two maintainers',
+    'RELEASE_MANAGER': 'Sam Ortiz',
+    'SBOM_FORMAT': 'CycloneDX',
+    'CODEOWNERS_AND_BRANCH_PROTECTION': 'CODEOWNERS; main is protected',
+    'RETENTION_DAYS': '90',
+}
+PINNED_NOTES_BODY = '''## Project
+
+- Purpose and users: Ledger: a small invoicing tool for our team
+- Owner and decision authority: Dana Whitfield
+- Main user journeys: Create an invoice; mark it paid
+- Scope, exclusions and open decisions: Invoices only; payments are out of scope. Open: tax rounding
+- Languages, frameworks and storage: Python 3.12, SQLite
+- Repository layout: src/ and tests/
+- Supported platforms: Linux and macOS
+- Data and trust boundaries: Local files only
+
+## Commands
+
+- Install dependencies: pip install -e . (environment: Local shell)
+- Run locally: python -m ledger (environment: Local shell)
+- Format: ruff format (environment: Local shell)
+- Lint and static checks: ruff check (environment: CI container)
+- Build: Not applicable: no build step
+- Tests: python -m unittest (environment: CI container)
+- Browser and UI tests: Not applicable: no UI
+- Migration and recovery tests: sh scripts/restore-check.sh
+- Aggregate check: make check (environment: CI container)
+
+## Git and review
+
+- Agent commits: When asked
+- Branches: Feature branches; never on main
+- Commit messages: Conventional Commits
+- Pushing, pull requests and merging: Never; the owner pushes
+
+## Deployment and operations
+
+- Environments and who may deploy: Staging only
+- Accessibility target: WCAG 2.2 AA
+- Performance and capacity budgets: 200 ms p95
+- Qualification protocol: 10k invoices, 5 users
+- Recovery objectives and retention: RPO 1 day, keep 30 days
+- Evidence retention and review cadence: Review monthly
+
+## Tickets and roles
+
+- Ticket ID pattern: LED-123
+- Tracker for tickets, open work and decisions: docs/OPEN_WORK.md
+- Product owner: Dana Whitfield
+- Approvers: Two maintainers
+- Release manager: Sam Ortiz
+- Software bill of materials format: CycloneDX
+- Code owners and branch protection: CODEOWNERS; main is protected
+
+## Other notes
+
+- Retention days: 90
+'''
+PINNED_NOTES_TEXT = '# Project notes\n\n' + NOTES_INTRO + '\n\n' + PINNED_NOTES_BODY
+PINNED_NOTES_CASES = (  # (values, text or None, the package-only keys left out)
+    (PINNED_NOTES_VALUES, PINNED_NOTES_TEXT, ['ADOPTED_PROFILES', 'EXCLUDED_GUIDES_OR_NONE', 'PROJECT_TIER']),
+    ({'RETENTION_DAYS': '90', 'PROJECT_TIER': 'x', 'TEST_COMMAND': 'make test', 'TEST_ENVIRONMENT': 'CI'},
+     '# Project notes\n\n' + NOTES_INTRO + '\n\n## Commands\n\n- Tests: make test (environment: CI)\n\n## Other notes\n\n- Retention days: 90\n',
+     ['PROJECT_TIER']),
+    ({'DEV_ENVIRONMENT': 'Local shell'},
+     '# Project notes\n\n' + NOTES_INTRO + '\n\n## Commands\n\n- Dev environment: Local shell\n', []),
+    ({'PROJECT_TIER': 'x', 'OWNER': '  '}, None, ['PROJECT_TIER']),
+    ({}, None, []),
+)
+_MANAGE_NAMES = {}
+
+
+def manage_names():
+    """manage.py's own top-level names, loaded once the way case_maintainer_role_rendering loads its renderer."""
+    if not _MANAGE_NAMES:
+        _MANAGE_NAMES.update(runpy.run_path(str(root / 'manage.py')))
+    return _MANAGE_NAMES
+
+
+def profile_placeholder(key):
+    """The placeholder PROJECT_PROFILE.md marks key with, found in the template itself."""
+    found = re.search(r'\{\{' + re.escape(key) + r'(?::[^}]*)?\}\}', (root / 'PROJECT_PROFILE.md').read_text())
+    return found.group(0) if found else None
+
+
+def literal_notes(values):
+    """The notes file written out by hand from the nine lines, in the format the harness's notes arm renders."""
+    out, section = ['# Project notes', '', NOTES_INTRO], None
+    for title, label, key in NOTES_LINES:
+        if title != section:
+            out += ['', f'## {title}', '']
+            section = title
+        out.append(f'- {label}: {values[key]}')
+    return '\n'.join(out) + '\n'
+
+
+def tree_bytes(target):
+    return {p.relative_to(target).as_posix(): p.read_bytes() for p in sorted(target.rglob('*'))
+            if p.is_file() and '.git' not in p.relative_to(target).parts}
+
+
+def fill_notes(target, values, extra=''):
+    notes = target / 'AGENTS.md'
+    text = notes.read_text()
+    for key, value in values.items():
+        text = text.replace(profile_placeholder(key), value)
+    notes.write_text(text + extra)
+
+
+def case_notes_tier_files(tmp):
+    expect(list(manifest['tiers'])[:2] == ['notes', 'prototype'] and manifest['tiers']['notes'] == ['notes']
+           and 'notes' in manifest['modules'] and not any(e.get('module') == 'notes' for e in manifest['files']),
+           'the manifest must declare the notes tier first, as one module that has no packaged files')
+    target = tmp / 'notes-files'
+    target.mkdir()
+    out = install(target, '--tier', 'notes').stdout
+    got = sorted(p.relative_to(target).as_posix() for p in target.rglob('*') if p.is_file())
+    expect(got == NOTES_ONLY_FILES, f'notes tier wrote {got}, expected exactly {NOTES_ONLY_FILES}')
+    expect(not any((target / p).exists() for p in NOTES_ABSENT), 'notes tier wrote package files: ' + ', '.join(
+        p for p in NOTES_ABSENT if (target / p).exists()))
+    notes = (target / 'AGENTS.md').read_text()
+    placeholders = {key: profile_placeholder(key) for _, _, key in NOTES_LINES}
+    expect(all(placeholders.values()), 'a notes key has no placeholder in PROJECT_PROFILE.md: ' + str(placeholders))
+    # One format: the tier's file is the harness renderer's output for the nine placeholders, and is also what the
+    # format's written definition (title, intro, headings, "- Label: value" lines) gives by hand.
+    rendered, dropped = manage_names()['render_notes'](placeholders)
+    expect(notes == rendered and dropped == [], 'the notes tier file differs from render_notes applied to its placeholders')
+    expect(notes == literal_notes(placeholders), 'the notes tier file differs from the notes arm\'s written format:\n' + notes)
+    expect(re.findall(r'^- (.+?): ', notes, re.M) == [label for _, label, _ in NOTES_LINES]
+           and re.findall(r'^## (.+)$', notes, re.M) == ['Project', 'Commands', 'Git and review']
+           and notes.startswith('# Project notes\n\n' + NOTES_INTRO + '\n\n'), 'notes tier lines, sections or order drifted')
+    expect(len(re.findall(r'\{\{[^}]+\}\}', notes)) == 9 and '9 placeholders' in out, 'notes tier must hold nine placeholders: ' + out)
+    expect((target / 'CLAUDE.md').read_text() == '@AGENTS.md\n', 'notes tier CLAUDE.md must hold only the @AGENTS.md import')
+    rec = json.loads((target / '.guidance.json').read_text())
+    expect(rec['installed'] == {'tier': 'notes', 'features': [], 'modules': ['notes'], 'tools': ['antigravity', 'claude', 'codex', 'copilot']}
+           and [f['path'] for f in rec['files']] == ['AGENTS.md', 'CLAUDE.md'] and rec['agents_blocks'] == {}
+           and rec['guardrail_checks'] == [] and rec['module_files'] == {'notes': ['AGENTS.md', 'CLAUDE.md']}
+           and 'scripts/verify.py' in rec['uninstalled'], f'notes tier install record is wrong: {rec}')
+    dry = tmp / 'notes-dry'
+    dry.mkdir()
+    r = run_manage(root, '--install', str(dry), '--tier', 'notes', '--dry-run')
+    expect(r.returncode == 0 and 'Nothing was written' in r.stdout and 'AGENTS.md' in r.stdout and not list(dry.iterdir()),
+           'notes --dry-run must list the files and write none: ' + r.stdout + r.stderr)
+    every = tmp / 'notes-all'
+    every.mkdir()
+    install(every, '--all')
+    expect('notes' not in json.loads((every / '.guidance.json').read_text())['installed']['modules'],
+           '--all (the 2.x set) must not include the notes module')
+
+
+def case_notes_tier_listing(tmp):
+    empty = tmp / 'notes-listing'
+    empty.mkdir()
+    r = run_manage(root, '--install', str(empty))
+    chooser = (r.stdout + r.stderr).splitlines()
+    tiers = [l.split()[0] for l in chooser if l.startswith('  ')]
+    expect(r.returncode != 0 and tiers == ['notes', 'prototype', 'internal', 'production', 'enterprise'],
+           'the tier chooser must list notes first, then the existing tiers in order: ' + r.stdout + r.stderr)
+    expect('  notes       project facts only: commands, git policy, scope and open decisions' in chooser,
+           'the tier chooser needs the one-line audience for notes: ' + r.stdout + r.stderr)
+    expect('  prototype   core: small tools and experiments' in chooser
+           and '  internal    + design, operations: trusted users, data that matters' in chooser,
+           'adding the notes tier changed how the other tiers are listed: ' + r.stdout + r.stderr)
+    expect(not list(empty.iterdir()), 'the tier chooser installed files')
+    helped = run_manage(root, '--help')
+    expect('{notes,prototype,internal,production,enterprise}' in helped.stdout, '--tier choices must list notes first: ' + helped.stdout[:600])
+    bad = run_manage(root, '--install', str(empty), '--tier', 'nope')
+    expect(bad.returncode != 0 and 'invalid choice' in bad.stderr, 'an unknown tier must be rejected: ' + bad.stderr)
+    both = run_manage(root, '--install', str(empty), '--tier', 'notes', '--all')
+    expect(both.returncode != 0 and not list(empty.iterdir()), '--all with --tier notes must be rejected')
+    feat = run_manage(root, '--install', str(empty), '--tier', 'notes', '--features', 'ui')
+    expect(feat.returncode != 0 and 'takes no features' in feat.stdout + feat.stderr and not list(empty.iterdir()),
+           'the notes tier must refuse features: ' + feat.stdout + feat.stderr)
+
+
+def case_notes_tier_tools(tmp):
+    target = tmp / 'notes-tools'
+    target.mkdir()
+    install(target, '--tier', 'notes', '--tools', 'codex')
+    got = sorted(p.name for p in target.iterdir())
+    expect(got == ['.guidance.json', 'AGENTS.md'], f'--tools codex must leave out the Claude Code pointer, got {got}')
+    expect(json.loads((target / '.guidance.json').read_text())['installed']['tools'] == ['codex'], 'notes record lost --tools')
+    fill_notes(target, {'PROJECT_NAME_AND_PURPOSE': 'Ledger'})
+    filled = (target / 'AGENTS.md').read_bytes()
+    install(target, '--tier', 'notes', '--tools', 'claude')
+    expect((target / 'CLAUDE.md').read_text() == '@AGENTS.md\n' and (target / 'AGENTS.md').read_bytes() == filled,
+           'adding a tool must write its pointer and keep the filled notes')
+    expect(json.loads((target / '.guidance.json').read_text())['installed']['tools'] == ['claude', 'codex'],
+           'adding a tool must record it: ' + (target / '.guidance.json').read_text())
+    bogus = tmp / 'notes-bogus-tool'
+    bogus.mkdir()
+    r = run_manage(root, '--install', str(bogus), '--tier', 'notes', '--tools', 'bogus')
+    expect(r.returncode != 0 and 'Unknown tool' in r.stdout + r.stderr and not list(bogus.iterdir()), 'an unknown tool must be refused')
+    only = tmp / 'notes-claude'
+    only.mkdir()
+    install(only, '--tier', 'notes', '--tools', 'claude')
+    expect(sorted(p.name for p in only.iterdir()) == NOTES_ONLY_FILES, '--tools claude must write the notes and the pointer')
+
+
+def case_notes_tier_reinstall(tmp):
+    target = tmp / 'notes-again'
+    target.mkdir()
+    install(target, '--tier', 'notes')
+    fill_notes(target, {'PROJECT_NAME_AND_PURPOSE': 'Ledger: invoices', 'TEST_COMMAND': 'make test'})
+    before = tree_bytes(target)
+    r = install(target, '--tier', 'notes')
+    expect(tree_bytes(target) == before, 're-running --install --tier notes changed a filled-in file')
+    expect('Skipped existing files:' in r.stdout and 'AGENTS.md' in plan_section(r.stdout, 'Skipped existing files'),
+           're-running the notes install must report the skipped files: ' + r.stdout)
+    dry = run_manage(root, '--install', str(target), '--tier', 'notes', '--dry-run')
+    expect(dry.returncode == 0 and tree_bytes(target) == before and 'Nothing was written' in dry.stdout,
+           'notes --dry-run over an install changed files: ' + dry.stdout + dry.stderr)
+    install(target)  # no tier: a notes install is re-run as a notes install, never reaching the tier chooser
+    expect(tree_bytes(target) == before, '--install without a tier changed a notes install')
+    # Another checkout's commit has no package files to mix with, so it must not block the notes tier or its upgrade.
+    record = json.loads((target / '.guidance.json').read_text())
+    record['installed_from']['commit'] = '0' * 40
+    (target / '.guidance.json').write_text(json.dumps(record, indent=2) + '\n')
+    expect(run_manage(root, '--install', str(target), '--tier', 'notes').returncode == 0,
+           'a notes install from another commit must not block re-running it')
+    forced = run_manage(root, '--install', str(target), '--tier', 'notes', '--force')
+    expect(forced.returncode == 0 and (target / 'AGENTS.md').read_text() == literal_notes({k: profile_placeholder(k) for _, _, k in NOTES_LINES}),
+           '--force must rewrite the notes template: ' + forced.stdout + forced.stderr)
+    # An AGENTS.md or CLAUDE.md the project already had is never overwritten, and the advice says what to do.
+    own = tmp / 'notes-own-files'
+    own.mkdir()
+    (own / 'AGENTS.md').write_text('# Our rules\nBe kind.\n')
+    (own / 'CLAUDE.md').write_text('Project instructions for Claude.\n')
+    r = install(own, '--tier', 'notes')
+    expect((own / 'AGENTS.md').read_text() == '# Our rules\nBe kind.\n' and (own / 'CLAUDE.md').read_text() == 'Project instructions for Claude.\n',
+           'the notes tier overwrote a project\'s own AGENTS.md or CLAUDE.md')
+    expect('AGENTS.md already exists and was not written' in r.stdout and 'without an @AGENTS.md import' in r.stdout,
+           'the notes tier must tell the project about the files it left alone: ' + r.stdout)
+
+
+NOTES_OUTPUTS = []
+NOTES_FILLED = {
+    'PROJECT_NAME_AND_PURPOSE': 'Ledger: a small invoicing tool',
+    'RUN_COMMAND': 'make run --port 8080\n  (environment: Local shell)',  # an environment on a continuation line
+    'TEST_COMMAND': 'python3 -m unittest (environment: CI container)',
+    'AGENT_REMOTE_POLICY': 'Never; the owner pushes | reviews',
+}
+# What a project writes into a notes file that no parser of ours could keep apart from the template's own lines: a field
+# whose value is a placeholder, a heading with nothing under it, a four-space-indented "## Project" in an example, a
+# fenced example that holds a line of the template, a field the table calls by another name, and a link.
+NOTES_PROJECT_EXTRA = '''- Build environment: Local shell
+- Deploy window: Fridays only
+- Custom version: {{CUSTOM_VERSION}}
+
+## Our rule
+
+Always run `make lint` before a commit. See [the spec](SPEC.md) first.
+
+Our contributing guide shows the format like this:
+
+    ## Project
+
+    - Purpose and users: what the team builds
+
+```text
+- Tests: production
+```
+
+## Nothing yet
+'''
+OWN_AGENTS = '''# Our rules
+
+Be kind. Run `make lint` first.
+
+<!-- generated: routing; rows in PACKAGE_MANIFEST.json -->
+| When the change touches… | Read before | Update after |
+|---|---|---|
+| Our own rule | keep this local line | between the markers |
+<!-- end generated: routing -->
+'''
+_FRESH = {}
+
+
+def said(result):
+    """Remember what a notes command printed, so that one case can check that none of it promises a carry."""
+    NOTES_OUTPUTS.append(result.stdout + result.stderr)
+    return result
+
+
+def tree_entries(target):
+    """Every file and folder of target except .git, with the bytes of each file: what "nothing was written" compares."""
+    return {p.relative_to(target).as_posix(): (p.read_bytes() if p.is_file() else None) for p in sorted(target.rglob('*'))
+            if '.git' not in p.relative_to(target).parts}
+
+
+def notes_project(tmp, name, values, extra='', tools=()):
+    """A committed project with a filled-in notes install: the state an upgrade starts from."""
+    target = tmp / name
+    target.mkdir()
+    install(target, '--tier', 'notes', *tools)
+    fill_notes(target, values, extra)
+    (target / 'SPEC.md').write_text('# Spec\n')
+    init_git(target, 'notes')
+    return target
+
+
+def fresh_file(tmp, path, *args):
+    """The bytes of a file as a fresh install with args writes it, which is what an upgrade to the same tier must give."""
+    if args not in _FRESH:
+        _FRESH[args] = tmp / ('fresh-' + '-'.join(a.strip('-') for a in args))
+        _FRESH[args].mkdir()
+        install(_FRESH[args], *args)
+    return (_FRESH[args] / path).read_bytes()
+
+
+def check_since(target, since='HEAD'):
+    return said(run_manage(root, '--check-upgrade', str(target), '--since', since))
+
+
+def case_notes_upgrade_moves_the_file(tmp):
+    """A package tier moves the notes file whole to NOTES.md and installs its own AGENTS.md: nothing in the notes is read,
+    so nothing can be dropped, whatever the notes hold."""
+    target = notes_project(tmp, 'notes-move', NOTES_FILLED, NOTES_PROJECT_EXTRA)
+    notes = (target / 'AGENTS.md').read_bytes()
+    expect(b'    ## Project' in notes and b'- Tests: production' in notes and b'(environment: Local shell)' in notes,
+           'the notes file of this case lost one of its hard lines')
+    before = tree_entries(target)
+
+    dry = said(run_manage(root, '--install', str(target), '--tier', 'prototype', '--dry-run'))
+    expect(dry.returncode == 0 and tree_entries(target) == before and 'Nothing was written' in dry.stdout
+           and 'Would move AGENTS.md to NOTES.md' in dry.stdout, '--dry-run of the notes upgrade must say what it would move and write nothing: '
+           + dry.stdout + dry.stderr)
+
+    out = said(install(target, '--tier', 'prototype')).stdout
+    expect((target / 'NOTES.md').read_bytes() == notes, 'NOTES.md must be byte for byte the notes AGENTS.md the upgrade replaced')
+    expect((target / 'AGENTS.md').read_bytes() == fresh_file(tmp, 'AGENTS.md', '--tier', 'prototype'),
+           'AGENTS.md after the upgrade must be the package\'s, as a fresh install writes it')
+    profile = (target / 'PROJECT_PROFILE.md').read_bytes()
+    expect(profile == fresh_file(tmp, 'PROJECT_PROFILE.md', '--tier', 'prototype') and b'carried over' not in profile
+           and b'Ledger' not in profile, 'PROJECT_PROFILE.md must be installed unfilled, as for any fresh install')
+    line = next((l for l in out.splitlines() if 'NOTES.md' in l and 'unchanged' in l), '')
+    expect('PROJECT_PROFILE.md' in line and 'an agent can do it' in line and 'delete NOTES.md' in line,
+           'the install must say in one line that the notes are in NOTES.md, unchanged, to be moved into the profile and then deleted: ' + out)
+    rec = json.loads((target / '.guidance.json').read_text())
+    expect(rec['installed']['tier'] == 'prototype' and 'NOTES.md' not in [f['path'] for f in rec['files']]
+           and not any(f.get('created') for f in rec['files']), 'the record after the upgrade must be a prototype install: ' + str(rec))
+    ok, vout = check(target)
+    expect(ok, 'scripts/verify.py failed after the notes upgrade: ' + vout)
+    chk = check_since(target)
+    expect(chk.returncode == 0 and 'nothing lost' in chk.stdout, '--check-upgrade must accept the upgrade: ' + chk.stdout + chk.stderr)
+    after = tree_entries(target)
+    again = said(install(target, '--tier', 'prototype'))
+    expect(tree_entries(target) == after and 'Your notes are in NOTES.md' not in again.stdout,
+           're-running the upgrade must not move or rewrite anything')
+    plan = run_manage(root, '--plan-upgrade', str(target))
+    expect(plan.returncode == 0 and 'Upgrade plan for' in plan.stdout, '--plan-upgrade failed on the upgraded project: ' + plan.stdout + plan.stderr)
+
+    # Whole files only: losing or changing anything of NOTES.md is reported, however the lost text looks elsewhere.
+    notes_md = target / 'NOTES.md'
+    lines = notes.splitlines(keepends=True)
+
+    def fails(what):
+        bad = check_since(target)
+        expect(bad.returncode != 0 and 'nothing lost' not in bad.stdout and 'NOTES.md' in bad.stdout and 'AGENTS.md' in bad.stdout,
+               f'--check-upgrade must fail, naming the file, after {what}: ' + bad.stdout + bad.stderr)
+        notes_md.write_bytes(notes)
+
+    for i, gone in enumerate(lines):
+        if gone.strip():
+            notes_md.write_bytes(b''.join(lines[:i] + lines[i + 1:]))
+            fails(f'deleting the line {gone.strip()!r} from NOTES.md')
+    notes_md.write_bytes(notes.replace(b'Ledger', b'Ledgex', 1))
+    fails('changing one byte of NOTES.md')
+    notes_md.write_bytes(notes.rstrip(b'\n'))
+    fails('cutting the last newline of NOTES.md')
+    notes_md.write_bytes(notes + b'\n')
+    fails('adding a line to NOTES.md')
+    notes_md.unlink()
+    fails('deleting NOTES.md')
+    notes_md.unlink()
+    (target / 'docs' / 'elsewhere.md').write_bytes(notes)  # every line of the notes is in another document, whole
+    fails('moving the whole text to another document and deleting NOTES.md')
+    (target / 'docs' / 'elsewhere.md').unlink()
+    chk = check_since(target)
+    expect(chk.returncode == 0, 'restoring NOTES.md must make --check-upgrade pass again: ' + chk.stdout)
+
+    # The tools chosen for the notes install carry over, a higher tier moves the notes the same way, and so does --all.
+    full = notes_project(tmp, 'notes-move-enterprise', {'PROJECT_NAME_AND_PURPOSE': 'Ledger'}, '- Ticket ID pattern: `LED-\\d+`\n',
+                         ('--tools', 'codex'))
+    notes = (full / 'AGENTS.md').read_bytes()
+    said(install(full, '--tier', 'enterprise'))
+    expect((full / 'NOTES.md').read_bytes() == notes and 'LED-' not in (full / 'docs/ENTERPRISE.md').read_text()
+           and json.loads((full / '.guidance.json').read_text())['installed']['tools'] == ['codex']
+           and not (full / '.claude').exists() and not (full / 'CLAUDE.md').exists(),
+           'an enterprise upgrade must move the notes unread and keep the notes install\'s tools')
+    every = notes_project(tmp, 'notes-move-all', {'PROJECT_NAME_AND_PURPOSE': 'Ledger'})
+    notes = (every / 'AGENTS.md').read_bytes()
+    said(install(every, '--all'))
+    expect((every / 'NOTES.md').read_bytes() == notes and b'Rules for all agents' in (every / 'AGENTS.md').read_bytes(),
+           '--all over a notes install must move the notes too')
+
+    # A profile the project already has no longer matters: the notes move, and the profile is handled as in any install.
+    mine = notes_project(tmp, 'notes-move-own-profile', {'PROJECT_NAME_AND_PURPOSE': 'Ledger'})
+    notes = (mine / 'AGENTS.md').read_bytes()
+    (mine / 'PROJECT_PROFILE.md').write_text('# Our profile\n')
+    said(install(mine, '--tier', 'prototype'))
+    expect((mine / 'NOTES.md').read_bytes() == notes and b'Rules for all agents' in (mine / 'AGENTS.md').read_bytes()
+           and (mine / 'PROJECT_PROFILE.md').read_text() == '# Our profile\n',
+           'with a profile of its own the notes still move, and the profile stays as the project wrote it')
+
+
+def case_notes_upgrade_replaces_the_untouched_template(tmp):
+    """The notes template as the installer wrote it holds nothing of the project's: it is replaced and no NOTES.md is made."""
+    target = tmp / 'notes-untouched'
+    target.mkdir()
+    install(target, '--tier', 'notes', '--tools', 'codex')
+    init_git(target, 'notes')
+    before = tree_entries(target)
+    dry = said(run_manage(root, '--install', str(target), '--tier', 'prototype', '--dry-run'))
+    expect(dry.returncode == 0 and tree_entries(target) == before and 'Would move' not in dry.stdout and 'Nothing was written' in dry.stdout,
+           '--dry-run over the untouched template must not plan a move: ' + dry.stdout + dry.stderr)
+    out = said(install(target, '--tier', 'prototype')).stdout
+    expect(not (target / 'NOTES.md').exists() and (target / 'AGENTS.md').read_bytes() == fresh_file(
+        tmp, 'AGENTS.md', '--tier', 'prototype', '--tools', 'codex')
+           and 'untouched notes template' in out and 'no NOTES.md was written' in out and 'there is no NOTES.md' not in out,
+           'the untouched notes template must be replaced without a NOTES.md, and the install must say so: ' + out)
+    chk = check_since(target)
+    expect(chk.returncode == 0 and 'nothing lost' in chk.stdout, '--check-upgrade must accept the untouched template: ' + chk.stdout + chk.stderr)
+    # One byte of difference makes it the project's file, and it moves: the comparison is of the whole file.
+    for label, edit in (('a trailing blank line', lambda t: t + '\n'), ('a changed word', lambda t: t.replace('Follow these', 'Please follow these'))):
+        edited = tmp / f'notes-edited-{label.split()[-1]}'
+        edited.mkdir()
+        install(edited, '--tier', 'notes')
+        (edited / 'AGENTS.md').write_text(edit((edited / 'AGENTS.md').read_text()))
+        notes = (edited / 'AGENTS.md').read_bytes()
+        said(install(edited, '--tier', 'prototype'))
+        expect((edited / 'NOTES.md').read_bytes() == notes, f'the notes template with {label} must be moved, not replaced')
+    # A NOTES.md of the project's is no obstacle when nothing is moved, and is left alone.
+    own = tmp / 'notes-untouched-own-notes-md'
+    own.mkdir()
+    install(own, '--tier', 'notes')
+    (own / 'NOTES.md').write_text("# The project's own NOTES.md\n")
+    r = said(install(own, '--tier', 'prototype'))
+    expect(r.returncode == 0 and (own / 'NOTES.md').read_text() == "# The project's own NOTES.md\n"
+           and b'Rules for all agents' in (own / 'AGENTS.md').read_bytes(), 'a NOTES.md must not block replacing the untouched template')
+
+
+def case_notes_upgrade_never_overwrites_notes_md(tmp):
+    """A NOTES.md the project has is never overwritten, not even with --force: the install stops before it writes anything."""
+    target = notes_project(tmp, 'notes-has-notes-md', NOTES_FILLED, NOTES_PROJECT_EXTRA)
+    notes = (target / 'AGENTS.md').read_bytes()
+    notes_md = target / 'NOTES.md'
+    for kind, make, remove in (('file', lambda: notes_md.write_text("# The project's own NOTES.md\n"), notes_md.unlink),
+                               ('folder', notes_md.mkdir, notes_md.rmdir),
+                               ('dangling link', lambda: notes_md.symlink_to('missing.md'), notes_md.unlink)):
+        make()
+        before = tree_entries(target)
+        for extra in ((), ('--force',), ('--dry-run',), ('--force', '--dry-run'), ('--all',)):
+            r = said(run_manage(root, '--install', str(target), *(('--tier', 'prototype') if extra != ('--all',) else ()), *extra))
+            expect(r.returncode != 0 and tree_entries(target) == before and (target / 'AGENTS.md').read_bytes() == notes
+                   and 'Traceback' not in r.stderr and 'NOTES.md' in r.stdout + r.stderr
+                   and re.search(r'(?i)rename or move', r.stdout + r.stderr),
+                   f"a NOTES.md {kind} must stop `--install --tier prototype {' '.join(extra)}` before anything is written, "
+                   'and the message must say to rename or move it: ' + r.stdout + r.stderr[-300:])
+        remove()
+    expect(json.loads((target / '.guidance.json').read_text())['installed']['tier'] == 'notes', 'a refused upgrade must leave the notes record as it was')
+    r = said(install(target, '--tier', 'prototype'))
+    expect(r.returncode == 0 and notes_md.read_bytes() == notes, 'once NOTES.md is out of the way the upgrade must work')
+
+
+def case_notes_upgrade_interrupted(tmp):
+    """The notes are in AGENTS.md or in NOTES.md or both at every moment, and an install that stops can be run again."""
+    values = {'PROJECT_NAME_AND_PURPOSE': 'Ledger: a small invoicing tool'}
+    package = fresh_file(tmp, 'AGENTS.md', '--tier', 'prototype')
+
+    # A project file where the package needs a folder: the install fails on that file, before the notes are touched.
+    target = notes_project(tmp, 'notes-interrupted', values, '- Deploy window: Fridays only\n')
+    notes = (target / 'AGENTS.md').read_bytes()
+    (target / 'docs').write_text("a file of the project's, where the package needs a directory\n")
+    r = said(run_manage(root, '--install', str(target), '--tier', 'prototype'))
+    expect(r.returncode != 0 and (target / 'AGENTS.md').read_bytes() == notes and not (target / 'NOTES.md').exists()
+           and json.loads((target / '.guidance.json').read_text())['installed']['tier'] == 'notes',
+           'an upgrade that failed on another file must leave the notes AGENTS.md and the notes record as they were: ' + r.stdout + r.stderr[-300:])
+    (target / 'docs').unlink()
+    r = said(install(target, '--tier', 'prototype'))
+    expect((target / 'NOTES.md').read_bytes() == notes and (target / 'AGENTS.md').read_bytes() == package
+           and json.loads((target / '.guidance.json').read_text())['installed']['tier'] == 'prototype'
+           and check_since(target).returncode == 0, 'running the upgrade again must move the notes and install AGENTS.md:\n' + r.stdout + r.stderr)
+
+    # The run dies between the move and the write of the package's AGENTS.md.
+    late = notes_project(tmp, 'notes-interrupted-late', values, '- Deploy window: Fridays only\n')
+    notes = (late / 'AGENTS.md').read_bytes()
+    fresh = runpy.run_path(str(root / 'manage.py'))
+    move = fresh['move_notes_aside']
+
+    def die_after_the_move(*args):
+        move(*args)
+        raise OSError('the run was killed')
+    fresh['install'].__globals__['move_notes_aside'] = die_after_the_move
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            fresh['install'](manifest, late, False, 'prototype')
+    except OSError:
+        pass
+    else:
+        expect(False, 'the simulated death after the move did not stop the install')
+    expect((late / 'NOTES.md').read_bytes() == notes and (late / 'AGENTS.md').read_bytes() in (notes, package),
+           'after a death between the move and the write, the notes must be in NOTES.md')
+    expect(json.loads((late / '.guidance.json').read_text())['installed']['tier'] == 'notes', 'the record must still say notes after that death')
+    r = said(install(late, '--tier', 'prototype'))
+    expect((late / 'NOTES.md').read_bytes() == notes and (late / 'AGENTS.md').read_bytes() == package
+           and json.loads((late / '.guidance.json').read_text())['installed']['tier'] == 'prototype'
+           and 'Your notes are in NOTES.md, unchanged' in r.stdout and check_since(late).returncode == 0,
+           'running the upgrade again after that death must install AGENTS.md and lose nothing:\n' + r.stdout + r.stderr)
+
+    # The same retry from the other states a death can leave: AGENTS.md gone after the notes were moved, and the package's
+    # AGENTS.md written but not yet the record.
+    gone = notes_project(tmp, 'notes-interrupted-gone', values)
+    notes = (gone / 'AGENTS.md').read_bytes()
+    (gone / 'NOTES.md').write_bytes(notes)
+    (gone / 'AGENTS.md').unlink()
+    r = said(install(gone, '--tier', 'prototype'))
+    expect(r.returncode == 0 and (gone / 'NOTES.md').read_bytes() == notes and (gone / 'AGENTS.md').read_bytes() == package
+           and 'NOTES.md was left as it is' in r.stdout, 'a retry with AGENTS.md missing and NOTES.md holding the notes must install AGENTS.md: ' + r.stdout + r.stderr)
+    written = notes_project(tmp, 'notes-interrupted-record', values)
+    notes, record = (written / 'AGENTS.md').read_bytes(), (written / '.guidance.json').read_bytes()
+    said(install(written, '--tier', 'prototype'))
+    (written / '.guidance.json').write_bytes(record)  # the run died before it wrote the new record
+    r = said(install(written, '--tier', 'prototype'))
+    expect(r.returncode == 0 and (written / 'NOTES.md').read_bytes() == notes and (written / 'AGENTS.md').read_bytes() == package
+           and json.loads((written / '.guidance.json').read_text())['installed']['tier'] == 'prototype'
+           and check_since(written).returncode == 0, 'a retry after the package\'s AGENTS.md was written must finish the install: ' + r.stdout + r.stderr)
+
+
+def case_notes_upgrade_keeps_project_agents(tmp):
+    """An AGENTS.md the notes install skipped is the project's own: an upgrade leaves it byte for byte as it is, whatever it
+    holds, and --force moves it whole to NOTES.md."""
+    target = tmp / 'notes-own-agents'
+    target.mkdir()
+    (target / 'AGENTS.md').write_text(OWN_AGENTS)
+    own = (target / 'AGENTS.md').read_bytes()
+    r = said(install(target, '--tier', 'notes', '--tools', 'codex'))
+    expect('AGENTS.md already exists and was not written' in r.stdout and 'values you wrote' not in r.stdout
+           and 'left exactly as it is' in r.stdout and '--force' in r.stdout.split('Next:')[-1],
+           'the notes install must say it left AGENTS.md alone, that an upgrade leaves it alone too, and what --force does: ' + r.stdout)
+
+    def created():
+        return {f['path']: f.get('created') for f in json.loads((target / '.guidance.json').read_text())['files']}
+    expect(created() == {'AGENTS.md': False}, 'the notes record must say the notes tier did not create AGENTS.md: ' + str(created()))
+    said(install(target, '--tier', 'notes', '--tools', 'claude'))  # a tool added later rewrites the record, which must keep the answer
+    expect(created() == {'AGENTS.md': False, 'CLAUDE.md': True}, 'adding a tool changed who created which file: ' + str(created()))
+    init_git(target, 'notes')
+    before = tree_entries(target)
+    dry = said(run_manage(root, '--install', str(target), '--tier', 'internal', '--dry-run'))
+    expect(dry.returncode == 0 and tree_entries(target) == before and 'Would move' not in dry.stdout
+           and 'Would preserve project-managed AGENTS.md' in dry.stdout, '--dry-run must say the project\'s AGENTS.md is preserved: ' + dry.stdout + dry.stderr)
+    up = said(install(target, '--tier', 'internal'))
+    expect((target / 'AGENTS.md').read_bytes() == own and not (target / 'NOTES.md').exists()
+           and 'Preserved project-managed AGENTS.md' in up.stdout and 'Your notes are in' not in up.stdout,
+           'the upgrade changed or moved a project\'s own AGENTS.md, a marked block of the package\'s routing table included: ' + up.stdout)
+    rec = json.loads((target / '.guidance.json').read_text())
+    expect(rec['installed']['tier'] == 'internal' and rec['agents_blocks'] == {}, 'the upgrade must record the new tier and claim no table in a file it left alone: ' + str(rec))
+    ok, vout = check(target)
+    expect(ok, 'scripts/verify.py must pass over a project\'s own AGENTS.md that carries local lines between package markers: ' + vout)
+    chk = check_since(target)
+    expect(chk.returncode == 0 and 'nothing lost' in chk.stdout, '--check-upgrade must accept an AGENTS.md left as it was: ' + chk.stdout + chk.stderr)
+    # The file is the project's with or without a NOTES.md beside it, and a record without the flag says the same.
+    again = tmp / 'notes-own-agents-and-notes-md'
+    again.mkdir()
+    (again / 'AGENTS.md').write_text(OWN_AGENTS)
+    (again / 'NOTES.md').write_text("# The project's own NOTES.md\n")
+    install(again, '--tier', 'notes')
+    r = said(install(again, '--tier', 'internal'))
+    expect(r.returncode == 0 and (again / 'AGENTS.md').read_bytes() == own and (again / 'NOTES.md').read_text() == "# The project's own NOTES.md\n",
+           'a NOTES.md must not stop an upgrade that moves nothing: ' + r.stdout + r.stderr)
+    old = tmp / 'notes-old-record'
+    old.mkdir()
+    install(old, '--tier', 'notes')
+    fill_notes(old, {'PROJECT_NAME_AND_PURPOSE': 'Ledger'})
+    record = json.loads((old / '.guidance.json').read_text())
+    for entry in record['files']:
+        entry.pop('created')
+    (old / '.guidance.json').write_text(json.dumps(record, indent=2) + '\n')
+    filled = (old / 'AGENTS.md').read_bytes()
+    r = said(install(old, '--tier', 'internal'))
+    expect((old / 'AGENTS.md').read_bytes() == filled and not (old / 'NOTES.md').exists() and 'Preserved project-managed AGENTS.md' in r.stdout,
+           'a record that does not say who created AGENTS.md means the project\'s: it must be left alone: ' + r.stdout)
+    # The file the notes tier did write is moved, and --force moves a project's own file the same way, whole.
+    fresh = tmp / 'notes-own-agents-created'
+    fresh.mkdir()
+    install(fresh, '--tier', 'notes')
+    expect(all(f.get('created') for f in json.loads((fresh / '.guidance.json').read_text())['files']),
+           'a notes install into an empty directory must record both files as created')
+    forced = tmp / 'notes-own-agents-forced'
+    forced.mkdir()
+    (forced / 'AGENTS.md').write_text(OWN_AGENTS)
+    install(forced, '--tier', 'notes')
+    r = said(install(forced, '--tier', 'internal', '--force'))
+    expect((forced / 'NOTES.md').read_bytes() == own and (forced / 'AGENTS.md').read_bytes() == fresh_file(tmp, 'AGENTS.md', '--tier', 'internal')
+           and 'Your notes are in NOTES.md, unchanged' in r.stdout, '--force over a project\'s own AGENTS.md must move it whole to NOTES.md: ' + r.stdout)
+
+
+def case_notes_upgrade_wording(tmp):
+    """--plan-upgrade, --dry-run and the notes install's own "Next:" line say what an upgrade does, for each case."""
+    target = notes_project(tmp, 'notes-wording', NOTES_FILLED, NOTES_PROJECT_EXTRA)
+    before = tree_entries(target)
+    patch = tmp / 'notes-wording.patch'
+    plan = said(run_manage(root, '--plan-upgrade', str(target), '--patch', str(patch)))
+    out = plan.stdout
+    expect(plan.returncode == 0 and tree_entries(target) == before and not patch.exists() and 'nothing to upgrade' in out
+           and 'nothing was written' in out, '--plan-upgrade of a notes install must write nothing, not even a patch: ' + out + plan.stderr)
+    expect(re.search(r'moves? (?:this|its|the) AGENTS\.md[^.]*to NOTES\.md', out) and 'unchanged' in out and 'PROJECT_PROFILE.md' in out
+           and 'delete NOTES.md' in out and '--force' not in out, '--plan-upgrade must say the notes file is moved whole to NOTES.md, '
+           'to be moved into the profile and deleted: ' + out)
+    (target / 'NOTES.md').write_text("# The project's own NOTES.md\n")
+    out = said(run_manage(root, '--plan-upgrade', str(target))).stdout
+    expect(re.search(r'(?i)NOTES\.md already exists', out) and re.search(r'(?i)rename or move', out),
+           '--plan-upgrade must warn that a NOTES.md in the way stops the install: ' + out)
+    (target / 'NOTES.md').unlink()
+    template = tmp / 'notes-wording-template'
+    template.mkdir()
+    install(template, '--tier', 'notes')
+    out = said(run_manage(root, '--plan-upgrade', str(template))).stdout
+    expect('untouched notes template' in out and 'no NOTES.md is written' in out and 'there is no NOTES.md' not in out,
+           '--plan-upgrade of the untouched template must say it is replaced and no NOTES.md is written: ' + out)
+    own = tmp / 'notes-wording-own'
+    own.mkdir()
+    (own / 'AGENTS.md').write_text(OWN_AGENTS)
+    install(own, '--tier', 'notes')
+    out = said(run_manage(root, '--plan-upgrade', str(own))).stdout
+    expect(re.search(r"project's own", out) and 'byte for byte' in out and '--force' in out and 'NOTES.md' in out
+           and not re.search(r'moves? (?:this|its|the) AGENTS\.md', out), '--plan-upgrade of a project\'s own AGENTS.md must say it is left alone, '
+           'and that --force moves it: ' + out)
+    # The notes install's last line says the same, for the file it wrote and for one it did not.
+    fresh = tmp / 'notes-wording-next'
+    fresh.mkdir()
+    nxt = said(install(fresh, '--tier', 'notes')).stdout.split('Next:')[-1]
+    expect('NOTES.md' in nxt and 'unchanged' in nxt and 'PROJECT_PROFILE.md' in nxt, 'the notes install\'s Next line must say what an upgrade does with the file it wrote: ' + nxt)
+    kept = tmp / 'notes-wording-next-own'
+    kept.mkdir()
+    (kept / 'AGENTS.md').write_text(OWN_AGENTS)
+    nxt = said(install(kept, '--tier', 'notes')).stdout.split('Next:')[-1]
+    expect('left exactly as it is' in nxt and 'NOTES.md' in nxt.split('--force')[-1] and 'PROJECT_PROFILE.md' not in nxt,
+           'the notes install\'s Next line must say an upgrade leaves a project\'s own AGENTS.md alone: ' + nxt)
+    # A package tier install refuses features over notes with a message that no longer promises a carry.
+    r = said(run_manage(root, '--install', str(fresh), '--tier', 'notes', '--features', 'ui'))
+    expect(r.returncode != 0 and 'NOTES.md' in r.stdout + r.stderr, 'the features refusal must name what an upgrade does now: ' + r.stdout + r.stderr)
+
+
+def project_git(target, *args):
+    """git in a scratch project, with the identity and hooks of init_git."""
+    git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@e', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null']
+    return subprocess.run(git + list(args), cwd=target, capture_output=True, text=True)
+
+
+def committed_draft(target, name, data):
+    """Commit a file of the project's own, so that any change to it shows up in git status."""
+    (target / name).write_bytes(data)
+    project_git(target, 'add', name)
+    project_git(target, 'commit', '-q', '-m', 'a draft of the project')
+
+
+def case_notes_upgrade_spares_a_project_scratch_name(tmp):
+    """The install writes, replaces and deletes only what it made in this run: a project's committed draft that has the name
+    an atomic write once used is left byte for byte through a move, a replace of the untouched template and a failing run."""
+    draft = b'# My draft of the next AGENTS.md\n'
+    name = '.AGENTS.md.new'
+
+    def spared(target, what):
+        status = project_git(target, 'status', '--short').stdout
+        stray = [n for n in os.listdir(target) if n.startswith('.AGENTS.md')]
+        expect((target / name).is_file() and (target / name).read_bytes() == draft and name not in status and stray == [name],
+               f"the project's committed {name} must be untouched after {what}; git status says {status!r}, the folder holds {stray}")
+
+    moved = notes_project(tmp, 'notes-draft-move', NOTES_FILLED, NOTES_PROJECT_EXTRA)
+    committed_draft(moved, name, draft)
+    notes = (moved / 'AGENTS.md').read_bytes()
+    said(install(moved, '--tier', 'prototype'))
+    expect((moved / 'NOTES.md').read_bytes() == notes and (moved / 'AGENTS.md').read_bytes() == fresh_file(tmp, 'AGENTS.md', '--tier', 'prototype'),
+           'the move must still work beside a project draft')
+    spared(moved, 'a move of the notes')
+    chk = check_since(moved)
+    expect(chk.returncode == 0 and 'nothing lost' in chk.stdout, '--check-upgrade must accept the upgrade beside a draft: ' + chk.stdout + chk.stderr)
+    mode = (moved / 'AGENTS.md').stat().st_mode & 0o777
+    expect(mode == (_FRESH[('--tier', 'prototype')] / 'AGENTS.md').stat().st_mode & 0o777,
+           f'AGENTS.md must keep the permissions a fresh install gives it, not {oct(mode)}')
+
+    template = tmp / 'notes-draft-template'
+    template.mkdir()
+    install(template, '--tier', 'notes')
+    init_git(template, 'notes')
+    committed_draft(template, name, draft)
+    said(install(template, '--tier', 'prototype'))
+    expect(not (template / 'NOTES.md').exists() and b'Rules for all agents' in (template / 'AGENTS.md').read_bytes(),
+           'the untouched template must still be replaced beside a project draft')
+    spared(template, 'replacing the untouched notes template')
+
+    # A run that fails while it replaces AGENTS.md: the notes are in NOTES.md already, the draft is not touched, and a retry works.
+    failing = notes_project(tmp, 'notes-draft-failing', NOTES_FILLED, NOTES_PROJECT_EXTRA)
+    committed_draft(failing, name, draft)
+    notes = (failing / 'AGENTS.md').read_bytes()
+    fresh = runpy.run_path(str(root / 'manage.py'))
+    real_replace = os.replace
+
+    def replace_fails(*args, **kwargs):
+        raise OSError('the disk went away')
+    os.replace = replace_fails
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            fresh['install'](manifest, failing, False, 'prototype')
+    except OSError:
+        pass
+    else:
+        expect(False, 'the simulated failure of the AGENTS.md write did not stop the install')
+    finally:
+        os.replace = real_replace
+    expect((failing / 'AGENTS.md').read_bytes() == notes and (failing / 'NOTES.md').read_bytes() == notes,
+           'after a failed AGENTS.md write the notes must still be in both files')
+    spared(failing, 'a failing write of AGENTS.md')
+    r = said(install(failing, '--tier', 'prototype'))
+    expect(r.returncode == 0 and (failing / 'NOTES.md').read_bytes() == notes
+           and (failing / 'AGENTS.md').read_bytes() == fresh_file(tmp, 'AGENTS.md', '--tier', 'prototype'), 'the retry after a failed write must finish: ' + r.stdout + r.stderr)
+    spared(failing, 'the retry')
+
+
+def case_notes_upgrade_ownership_outlives_the_first_upgrade(tmp):
+    """An AGENTS.md left alone because it is the project's own stays the project's: every later install without --force
+    leaves it byte for byte, with the record saying so, until --sync adopts its blocks or --force replaces it."""
+    target = tmp / 'notes-ownership'
+    target.mkdir()
+    (target / 'AGENTS.md').write_text(OWN_AGENTS)
+    own = (target / 'AGENTS.md').read_bytes()
+    install(target, '--tier', 'notes', '--tools', 'codex')
+    init_git(target, 'notes')
+
+    def owned():
+        rec = json.loads((target / '.guidance.json').read_text())
+        return {f['path']: f.get('created') for f in rec['files']}.get('AGENTS.md', 'unrecorded'), rec['agents_blocks']
+    first = said(install(target, '--tier', 'internal'))
+    expect((target / 'AGENTS.md').read_bytes() == own and 'Preserved project-managed AGENTS.md' in first.stdout,
+           'the first upgrade must leave the project\'s own AGENTS.md alone: ' + first.stdout)
+    expect(owned() == (False, {}), 'the package record must say AGENTS.md is the project\'s and tracks none of its tables: ' + str(owned()))
+    record = (target / '.guidance.json').read_bytes()
+    again = said(install(target, '--tier', 'internal'))
+    expect((target / 'AGENTS.md').read_bytes() == own and (target / '.guidance.json').read_bytes() == record
+           and 'Refreshed' not in again.stdout and 'Preserved project-managed AGENTS.md' in again.stdout,
+           'repeating the same install must leave AGENTS.md and the record as they were, and say AGENTS.md is preserved: ' + again.stdout)
+    dry = said(run_manage(root, '--install', str(target), '--tier', 'internal', '--dry-run'))
+    expect('Would refresh' not in dry.stdout and 'Would preserve project-managed AGENTS.md' in dry.stdout,
+           '--dry-run of a repeated install must not plan to refresh AGENTS.md: ' + dry.stdout)
+    third = said(install(target, '--tier', 'internal', '--features', 'ui'))
+    expect((target / 'AGENTS.md').read_bytes() == own and owned() == (False, {}) and 'ui' in json.loads((target / '.guidance.json').read_text())['installed']['modules'],
+           'an install with another feature set must leave AGENTS.md alone and keep the record\'s answer: ' + third.stdout)
+    fourth = said(install(target, '--tier', 'production', '--tools', 'claude,codex'))
+    expect((target / 'AGENTS.md').read_bytes() == own and owned() == (False, {}), 'a higher tier with another tool must leave AGENTS.md alone: ' + fourth.stdout)
+    ok, vout = check(target)
+    expect(ok, 'scripts/verify.py must pass over the preserved AGENTS.md after every install: ' + vout)
+    chk = check_since(target)
+    expect(chk.returncode == 0 and 'nothing lost' in chk.stdout, '--check-upgrade must accept it: ' + chk.stdout + chk.stderr)
+
+    # A deleted file is the package's to write again, and the record stops saying it is the project's.
+    (target / 'AGENTS.md').unlink()
+    said(install(target, '--tier', 'production'))
+    expect(b'Rules for all agents' in (target / 'AGENTS.md').read_bytes() and owned()[0] != False, 'a missing AGENTS.md must be written, and no longer recorded as the project\'s')
+
+    # --force replaces it, as it replaces any file, and the record stops saying it is the project's.
+    forced = tmp / 'notes-ownership-force'
+    forced.mkdir()
+    (forced / 'AGENTS.md').write_text(OWN_AGENTS)
+    install(forced, '--tier', 'notes')
+    install(forced, '--tier', 'internal')
+    said(install(forced, '--tier', 'internal', '--force'))
+    expect(b'Rules for all agents' in (forced / 'AGENTS.md').read_bytes()
+           and {f['path']: f.get('created') for f in json.loads((forced / '.guidance.json').read_text())['files']}.get('AGENTS.md') is None,
+           '--force must replace the project\'s own AGENTS.md and clear the record\'s flag')
+
+    # --sync is the way to adopt the package's blocks: it regenerates and tracks them, and the file is then the package's to refresh.
+    adopt = tmp / 'notes-ownership-sync'
+    adopt.mkdir()
+    (adopt / 'AGENTS.md').write_text(OWN_AGENTS)
+    install(adopt, '--tier', 'notes')
+    install(adopt, '--tier', 'internal')
+    s = run_manage(root, '--sync', str(adopt))
+    rec = json.loads((adopt / '.guidance.json').read_text())
+    expect(s.returncode == 0 and set(rec['agents_blocks']) == {'routing'}
+           and {f['path']: f.get('created') for f in rec['files']}.get('AGENTS.md') is None
+           and b'keep this local line' not in (adopt / 'AGENTS.md').read_bytes(),
+           '--sync adopts the generated blocks of a project\'s own AGENTS.md and clears the flag: ' + s.stdout + s.stderr + str(rec['agents_blocks']))
+    before = (adopt / 'AGENTS.md').read_bytes()
+    said(install(adopt, '--tier', 'internal', '--features', 'ui'))
+    expect((adopt / 'AGENTS.md').read_bytes() != before and check(adopt)[0], 'after --sync the package refreshes the tables again: ' + check(adopt)[1])
+
+    # --plan-upgrade leaves the file out of its patch, and the record it proposes keeps the flag.
+    plan = tmp / 'notes-ownership-plan'
+    plan.mkdir()
+    (plan / 'AGENTS.md').write_text(OWN_AGENTS)
+    install(plan, '--tier', 'notes')
+    install(plan, '--tier', 'internal')
+    rec = json.loads((plan / '.guidance.json').read_text())
+    rec['installed_from'] = {'repository': 'https://example.invalid/repo', 'commit': subprocess.run(
+        ['git', '-C', str(root), 'rev-parse', '3.0.2'], capture_output=True, text=True, check=True).stdout.strip(), 'dirty': False, 'date': '2026-11-06'}
+    (plan / '.guidance.json').write_text(json.dumps(rec, indent=2) + '\n')
+    patch = tmp / 'notes-ownership.patch'
+    before = tree_entries(plan)
+    out = run_manage(root, '--plan-upgrade', str(plan), '--patch', str(patch))
+    text = patch.read_text() if patch.exists() else ''
+    expect(out.returncode == 0 and tree_entries(plan) == before and 'a/AGENTS.md' not in text and 'Conflict' not in out.stdout
+           and re.search(r"Review \(by hand\): 1\n\s+AGENTS\.md \([^)]*project's own", out.stdout) and not re.search(r'(?m)^-.*"created"', text),
+           "--plan-upgrade must not patch a project's own AGENTS.md, must say why, and must keep the flag in the record it proposes: "
+           + out.stdout + out.stderr + text[:600])
+    rec = json.loads((plan / '.guidance.json').read_text())
+    for entry in rec['files']:
+        entry.pop('created', None)
+    (plan / '.guidance.json').write_text(json.dumps(rec, indent=2) + '\n')
+    out = run_manage(root, '--plan-upgrade', str(plan), '--patch', str(patch))
+    expect('Conflict (merge by hand): 1' in out.stdout and 'AGENTS.md (' in out.stdout,
+           'control: without the flag the plan treats AGENTS.md as any other changed file, so the case above tests something: ' + out.stdout)
+
+
+def case_notes_upgrade_check_in_a_subdirectory(tmp):
+    """A project in a subdirectory of its git repository is compared with its own baseline files, and a baseline that git
+    cannot read is an error, not an empty baseline."""
+    repo = tmp / 'mono'
+    project = repo / 'apps' / 'ledger'
+    project.mkdir(parents=True)
+    install(project, '--tier', 'notes')
+    fill_notes(project, NOTES_FILLED, NOTES_PROJECT_EXTRA)
+    (project / 'SPEC.md').write_text('# Spec\n')
+    (repo / 'README.md').write_text('# The monorepo\n')
+    init_git(repo, 'notes')
+    notes = (project / 'AGENTS.md').read_bytes()
+    said(install(project, '--tier', 'prototype'))
+    chk = check_since(project)
+    expect(chk.returncode == 0 and 'nothing lost' in chk.stdout, '--check-upgrade must accept a clean upgrade in a subdirectory: ' + chk.stdout + chk.stderr)
+    notes_md = project / 'NOTES.md'
+    expect(notes_md.read_bytes() == notes, 'the move must work in a subdirectory')
+    lines = notes.splitlines(keepends=True)
+    fenced = next(i for i, l in enumerate(lines) if l.strip() == b'- Tests: production')
+    for what, data in (('deleting the fenced line', b''.join(lines[:fenced] + lines[fenced + 1:])),
+                       ('changing one byte', notes.replace(b'Ledger', b'Ledgex', 1)), ('adding a line', notes + b'\n')):
+        notes_md.write_bytes(data)
+        bad = check_since(project)
+        expect(bad.returncode != 0 and 'nothing lost' not in bad.stdout and 'NOTES.md' in bad.stdout,
+               f'--check-upgrade in a subdirectory must fail after {what} in NOTES.md: ' + bad.stdout + bad.stderr)
+    notes_md.write_bytes(notes)
+    notes_md.unlink()
+    bad = check_since(project)
+    expect(bad.returncode != 0 and 'NOTES.md' in bad.stdout, '--check-upgrade in a subdirectory must fail after deleting NOTES.md: ' + bad.stdout)
+    notes_md.write_bytes(notes)
+
+    # An ordinary package install in a subdirectory: an open item that an upgrade lost is found there too.
+    mono = tmp / 'mono-package'
+    service = mono / 'services' / 'billing'
+    service.mkdir(parents=True)
+    install(service, '--tier', 'internal')
+    (service / 'docs' / 'OPEN_WORK.md').write_text('# Open work\n\n| ID | Status | Summary | Blocker |\n|---|---|---|---|\n| OW-7 | Open | Ship telemetry | — |\n')
+    init_git(mono, 'installed')
+    (service / 'docs' / 'OPEN_WORK.md').write_text('# Open work\n')
+    bad = check_since(service)
+    expect(bad.returncode != 0 and 'OW-7' in bad.stdout and 'nothing lost' not in bad.stdout,
+           '--check-upgrade of an ordinary install in a subdirectory must find an open item that was lost: ' + bad.stdout + bad.stderr)
+
+    # A baseline file that git cannot read is reported, whatever the check would have made of an empty one.
+    broken = tmp / 'mono-broken'
+    shutil.copytree(repo, broken, symlinks=True)
+    project = broken / 'apps' / 'ledger'
+    blob = project_git(broken, 'rev-parse', 'HEAD:apps/ledger/.guidance.json').stdout.strip()
+    (broken / '.git' / 'objects' / blob[:2] / blob[2:]).unlink()
+    bad = check_since(project)
+    expect(bad.returncode != 0 and 'nothing lost' not in bad.stdout and '.guidance.json' in bad.stdout + bad.stderr
+           and 'Traceback' not in bad.stderr, '--check-upgrade must report a baseline file git cannot read: ' + bad.stdout + bad.stderr)
+
+
+def case_notes_upgrade_check_reports_a_lost_pointer_edit(tmp):
+    """A project's own line in the notes tier's CLAUDE.md pointer that an upgrade replaced is reported, naming the file."""
+    line = b'Always read docs/STYLE.md before a change.\n'
+    pointer = b'@AGENTS.md\n'
+
+    def project(name, extra):
+        target = notes_project(tmp, name, {'PROJECT_NAME_AND_PURPOSE': 'Ledger'})
+        if extra:
+            (target / 'CLAUDE.md').write_bytes(pointer + extra)
+            project_git(target, 'add', 'CLAUDE.md')
+            project_git(target, 'commit', '-q', '-m', 'a project instruction')
+        return target
+
+    forced = project('notes-pointer-forced', line)
+    said(install(forced, '--tier', 'prototype', '--force'))
+    expect(line not in (forced / 'CLAUDE.md').read_bytes(), 'this case needs --force to replace the pointer, as the auditor saw')
+    bad = check_since(forced)
+    expect(bad.returncode != 0 and 'nothing lost' not in bad.stdout and 'CLAUDE.md' in bad.stdout and 'Always read docs/STYLE.md' in bad.stdout,
+           '--check-upgrade must name CLAUDE.md when the project\'s own line in it is gone: ' + bad.stdout + bad.stderr)
+    (forced / 'CLAUDE.md').write_bytes((forced / 'CLAUDE.md').read_bytes() + line)
+    good = check_since(forced)
+    expect(good.returncode == 0 and 'nothing lost' in good.stdout, 'putting the line back must make the check pass: ' + good.stdout + good.stderr)
+    # The pointer the notes installer wrote is not the project's, and a pointer the upgrade kept has lost nothing.
+    for name, extra, args in (('notes-pointer-plain', b'', ('--force',)), ('notes-pointer-kept', line, ())):
+        target = project(name, extra)
+        said(install(target, '--tier', 'prototype', *args))
+        ok = check_since(target)
+        expect(ok.returncode == 0 and 'nothing lost' in ok.stdout, f'{name}: --check-upgrade must accept this upgrade: ' + ok.stdout + ok.stderr)
+    # A project that deleted the pointer's import and wrote its own instruction in its place is reported when that is gone too.
+    mine = notes_project(tmp, 'notes-pointer-own', {'PROJECT_NAME_AND_PURPOSE': 'Ledger'})
+    (mine / 'CLAUDE.md').write_bytes(b'@AGENTS.md\n@docs/STYLE.md\n')
+    project_git(mine, 'add', 'CLAUDE.md')
+    project_git(mine, 'commit', '-q', '-m', 'an import')
+    said(install(mine, '--tier', 'prototype', '--force'))
+    bad = check_since(mine)
+    expect(bad.returncode != 0 and 'CLAUDE.md' in bad.stdout and '@docs/STYLE.md' in bad.stdout,
+           'a project import line that the upgrade replaced must be reported: ' + bad.stdout + bad.stderr)
+
+
+def case_notes_upgrade_plan_agrees_with_install(tmp):
+    """--plan-upgrade and --install judge the same files the same way: where the plan says the install would stop, it does,
+    and where it would not, it does not, including a retry after the package's AGENTS.md was already written."""
+    values = {'PROJECT_NAME_AND_PURPOSE': 'Ledger'}
+    states = {}
+    states['filled'] = notes_project(tmp, 'agree-filled', values)
+    states['untouched template'] = tmp / 'agree-template'
+    states['untouched template'].mkdir()
+    install(states['untouched template'], '--tier', 'notes')
+    states['a different NOTES.md'] = notes_project(tmp, 'agree-other', values)
+    (states['a different NOTES.md'] / 'NOTES.md').write_text("# The project's own NOTES.md\n")
+    states['the same NOTES.md'] = notes_project(tmp, 'agree-copy', values)
+    (states['the same NOTES.md'] / 'NOTES.md').write_bytes((states['the same NOTES.md'] / 'AGENTS.md').read_bytes())
+    states['own AGENTS.md'] = tmp / 'agree-own'
+    states['own AGENTS.md'].mkdir()
+    (states['own AGENTS.md'] / 'AGENTS.md').write_text(OWN_AGENTS)
+    install(states['own AGENTS.md'], '--tier', 'notes')
+    retry = notes_project(tmp, 'agree-retry', values)
+    record = (retry / '.guidance.json').read_bytes()
+    said(install(retry, '--tier', 'prototype'))
+    (retry / '.guidance.json').write_bytes(record)  # the run died before it wrote the new record
+    states['the package\'s AGENTS.md already written'] = retry
+    for label, target in states.items():
+        plan = said(run_manage(root, '--plan-upgrade', str(target))).stdout
+        for tier in ('prototype', 'internal'):
+            dry = run_manage(root, '--install', str(target), '--tier', tier, '--dry-run')
+            expect(('would stop' in plan) == (dry.returncode != 0),
+                   f'{label}: the plan says {"" if "would stop" in plan else "not "}that the install would stop, but --install --tier {tier} --dry-run '
+                   f'exited {dry.returncode}:\n{plan}\n{dry.stdout}{dry.stderr}')
+    plan = said(run_manage(root, '--plan-upgrade', str(retry))).stdout
+    expect("already the package's" in plan and 'left as it is' in plan and 'rename or move' not in plan.lower(),
+           "--plan-upgrade after the package's AGENTS.md was written must say so and that NOTES.md is left as it is: " + plan)
+    # The retry may choose another tier than the run that died: the tables are then written for the tier chosen.
+    r = said(install(retry, '--tier', 'internal'))
+    expect(r.returncode == 0 and 'NOTES.md was left as it is' in r.stdout and (retry / 'AGENTS.md').read_bytes() == fresh_file(tmp, 'AGENTS.md', '--tier', 'internal')
+           and check(retry)[0], 'a retry with another tier must write the package\'s AGENTS.md for that tier: ' + r.stdout + r.stderr + check(retry)[1])
+    down = notes_project(tmp, 'agree-retry-down', values)
+    record = (down / '.guidance.json').read_bytes()
+    said(install(down, '--tier', 'internal'))
+    (down / '.guidance.json').write_bytes(record)
+    r = said(install(down, '--tier', 'prototype'))
+    expect(r.returncode == 0 and 'NOTES.md was left as it is' in r.stdout and (down / 'AGENTS.md').read_bytes() == fresh_file(tmp, 'AGENTS.md', '--tier', 'prototype'),
+           'a retry with a lower tier than the run that died must write the package\'s AGENTS.md for that tier: ' + r.stdout + r.stderr)
+
+
+def case_notes_upgrade_says_no_notes_md_is_written(tmp):
+    """With the untouched template nothing is moved, so the plan, the dry-run and the install say that no NOTES.md is written,
+    which is true whether or not the project has a NOTES.md of its own."""
+    target = tmp / 'wording-own-notes-md'
+    target.mkdir()
+    install(target, '--tier', 'notes')
+    (target / 'NOTES.md').write_text("# The project's own NOTES.md\n")
+    plan = said(run_manage(root, '--plan-upgrade', str(target))).stdout
+    dry = said(run_manage(root, '--install', str(target), '--tier', 'prototype', '--dry-run')).stdout
+    out = said(install(target, '--tier', 'prototype')).stdout
+    for what, text, said_it in (('--plan-upgrade', plan, 'no NOTES.md is written'), ('--dry-run', dry, 'no NOTES.md would be written'),
+                                ('the install', out, 'no NOTES.md was written')):
+        expect(said_it in text and not re.search(r'(?i)there (?:is|would be) no NOTES\.md|\bno NOTES\.md (?:exists|made)', text),
+               f'{what} must say "{said_it}" and not that there is no NOTES.md: ' + text)
+    expect((target / 'NOTES.md').read_text() == "# The project's own NOTES.md\n", "the project's own NOTES.md must be left as it is")
+
+
+def case_notes_file_and_the_project_verifier(tmp):
+    """What scripts/verify.py makes of a NOTES.md beside an installed package tier: it is a Markdown file of the project, so
+    its placeholders are not counted (it is not an installed file) and its links are checked like any other file's."""
+    target = notes_project(tmp, 'notes-verifier', NOTES_FILLED, NOTES_PROJECT_EXTRA)
+    said(install(target, '--tier', 'prototype'))
+    notes = (target / 'NOTES.md').read_bytes()
+    expect(b'{{CUSTOM_VERSION}}' in notes and b'](SPEC.md)' in notes, 'the verifier case needs a placeholder and a link in NOTES.md')
+    shown = {args: check(target, *args) for args in ((), ('--require', 'code'), ('--require', 'release'))}
+    (target / 'NOTES.md').unlink()
+    bare = {args: check(target, *args) for args in shown}
+    expect(shown == bare, 'NOTES.md must change nothing in scripts/verify.py\'s verdict or placeholder count: ' + str(shown) + ' against ' + str(bare))
+    expect(shown[()][0] and 'Placeholders: ' in shown[()][1], 'scripts/verify.py must pass with a NOTES.md holding a placeholder and a working link: ' + str(shown[()]))
+
+
+def case_notes_carry_is_gone():
+    """The notes are not parsed on upgrade, so none of the machinery that did so may come back."""
+    names = manage_names()
+    for name in ('parse_notes', 'carry_notes', 'carry_into_profile', 'kept_groups', 'carried_section', 'add_carried_section',
+                 'notes_scaffolding', 'notes_lost', 'NOTES_CARRY_HEADING'):
+        expect(name not in names, f'manage.py still defines {name}: nothing in a notes file is parsed on upgrade')
+    source = (root / 'manage.py').read_text()
+    expect(not re.search(r'(?i)carried into|carries? (?:its|their|the|your) (?:notes|values)', source),
+           'manage.py still says that values are carried into the profile')
+    readme = (root / 'README.md').read_text()
+    expect(not re.search(r'(?i)carries? the values|keeps any line it cannot place', readme)
+           and re.search(r'moves your notes file, unchanged, to `NOTES\.md`.*delete `NOTES\.md`', readme),
+           'the README must say that a higher tier moves the notes file, unchanged, to NOTES.md, to be emptied into the profile and deleted')
+    expect('stops if a different `NOTES.md` is already there; nothing is moved when the notes file was never filled in' in readme
+           and 'stops if a `NOTES.md` is already there' not in readme,
+           'the README must say that only a different NOTES.md stops the install, and that nothing is moved from an unfilled notes file')
+
+
+def case_notes_outputs_never_promise_a_carry():
+    expect(len(NOTES_OUTPUTS) > 25, f'the wording check saw only {len(NOTES_OUTPUTS)} outputs: the cases did not run')
+    for text in NOTES_OUTPUTS:
+        expect(not re.search(r'(?i)\bcarr(?:y|ied|ies|ying)\b', text), 'a notes command says values are carried: ' + text[:400])
+
+
+def case_notes_downgrade_refused(tmp):
+    for label, args in (('prototype', ('--tier', 'prototype')), ('enterprise', ('--tier', 'enterprise')), ('--all', ('--all',))):
+        target = tmp / f'notes-down-{label.strip("-")}'
+        target.mkdir()
+        install(target, *args)
+        before = tree_bytes(target)
+        for extra in ((), ('--force',), ('--dry-run',)):
+            r = run_manage(root, '--install', str(target), '--tier', 'notes', *extra)
+            expect(r.returncode != 0 and "cannot downgrade to 'notes'" in r.stdout + r.stderr and tree_bytes(target) == before,
+                   f"notes over a {label} install {' '.join(extra)} must be refused as a downgrade without changes: " + r.stdout + r.stderr)
+
+
+def case_notes_checks(tmp):
+    target = tmp / 'notes-checks'
+    target.mkdir()
+    install(target, '--tier', 'notes')
+    before = tree_bytes(target)
+    sync = run_manage(root, '--sync', str(target))
+    expect(sync.returncode == 0 and 'Traceback' not in sync.stderr and tree_bytes(target) == before,
+           '--sync must leave a notes install alone: ' + sync.stdout + sync.stderr)
+    patch = tmp / 'notes.patch'
+    plan = run_manage(root, '--plan-upgrade', str(target), '--patch', str(patch))
+    expect(plan.returncode == 0 and 'nothing to upgrade' in plan.stdout and 'Traceback' not in plan.stderr
+           and tree_bytes(target) == before and not patch.exists(),
+           '--plan-upgrade must say a notes install has nothing to upgrade and write nothing: ' + plan.stdout + plan.stderr)
+    proj = run_manage(root, '--project', str(target))
+    expect(proj.returncode == 0 and 'PASS (notes install)' in proj.stdout and 'Placeholders: 9 remain' in proj.stdout,
+           '--project must check a notes install structurally: ' + proj.stdout + proj.stderr)
+    req = run_manage(root, '--project', str(target), '--require', 'code')
+    expect(req.returncode != 0 and '9 placeholders remain in AGENTS.md' in req.stdout, '--require must fail on unfilled notes: ' + req.stdout)
+    # The recorded tier decides how a directory is checked: a verifier the project brought is not the notes tier's.
+    brought = tmp / 'notes-own-verifier'
+    brought.mkdir()
+    install(brought, '--tier', 'notes')
+    (brought / 'scripts').mkdir()
+    (brought / 'scripts' / 'verify.py').write_text('raise SystemExit(0)\n')
+    for extra in (('--require', 'code'), ('--require', 'release')):
+        own = run_manage(root, '--project', str(brought), *extra)
+        expect(own.returncode != 0 and '9 placeholders remain in AGENTS.md' in own.stdout and 'FAIL (notes install)' in own.stdout,
+               f"--project {' '.join(extra)} must check a notes install even where the project has its own scripts/verify.py: "
+               + own.stdout + own.stderr)
+    proto = tmp / 'notes-checks-prototype'
+    proto.mkdir()
+    install(proto, '--tier', 'prototype')
+    expect(run_manage(root, '--project', str(proto)).returncode == 0 and run_manage(root, '--project', str(proto), '--require', 'code').returncode != 0,
+           '--project on a package install must still run its scripts/verify.py')
+    # The README quick start gives the notes tier the command that works from this checkout, and it does.
+    quick = re.search(r'`(python3 manage\.py --project /path/to/project --require code)`|^\s+(python3 manage\.py --project /path/to/project --require code)$',
+                      (root / 'README.md').read_text(), re.M)
+    expect(quick, 'the README quick start must tell the notes tier how to check its AGENTS.md: python3 manage.py --project DIR --require code')
+    if quick:
+        args = shlex.split((quick[1] or quick[2]).replace('/path/to/project', str(brought)))[2:]
+        unfilled = run_manage(root, *args)
+        expect(unfilled.returncode != 0 and 'placeholders remain in AGENTS.md' in unfilled.stdout,
+               'the README\'s notes command must fail on unfilled notes: ' + unfilled.stdout + unfilled.stderr)
+        fill_notes(brought, {key: f'set {key.lower()}' for _, _, key in NOTES_LINES})
+        expect(run_manage(root, *args).returncode == 0, 'the README\'s notes command must pass on filled notes')
+    fill_notes(target, {key: f'set {key.lower()}' for _, _, key in NOTES_LINES})
+    expect(run_manage(root, '--project', str(target), '--require', 'code').returncode == 0, '--require code must pass once the notes are filled')
+    init_git(target, 'notes')
+    chk = run_manage(root, '--check-upgrade', str(target), '--since', 'HEAD')
+    expect(chk.returncode == 0 and 'nothing lost' in chk.stdout and 'Traceback' not in chk.stderr,
+           '--check-upgrade must accept an unchanged notes install: ' + chk.stdout + chk.stderr)
+    (target / 'AGENTS.md').write_text((target / 'AGENTS.md').read_text().replace('- Run locally: set run_command\n', ''))
+    bad = run_manage(root, '--check-upgrade', str(target), '--since', 'HEAD')
+    expect(bad.returncode != 0 and 'AGENTS.md' in bad.stdout and 'byte-identical' in bad.stdout and 'nothing lost' not in bad.stdout,
+           '--check-upgrade missed a changed notes file: ' + bad.stdout)
+    (target / 'CLAUDE.md').unlink()
+    miss = run_manage(root, '--project', str(target))
+    expect(miss.returncode != 0 and 'CLAUDE.md is missing' in miss.stdout, '--project must report a missing pointer: ' + miss.stdout)
+    (target / 'AGENTS.md').unlink()
+    miss = run_manage(root, '--project', str(target))
+    expect(miss.returncode != 0 and 'AGENTS.md is missing' in miss.stdout, '--project must report a missing notes file: ' + miss.stdout)
+    # A directory with neither a verifier nor a notes install still gets the old message.
+    plain = tmp / 'notes-checks-plain'
+    plain.mkdir()
+    r = run_manage(root, '--project', str(plain))
+    expect(r.returncode != 0 and 'has no scripts/verify.py' in r.stdout + r.stderr, '--project on a plain directory lost its message')
+    # The template check keeps the tier a tier of its own, and one vocabulary with the profile.
+    problems_found = []
+    manage_names()['check_notes'](manifest, problems_found)
+    expect(not problems_found, 'the template fails its own notes check: ' + str(problems_found))
+    fresh = runpy.run_path(str(root / 'manage.py'))  # its own globals, so the cached namespace stays as shipped
+    fresh['check_notes'].__globals__['NOTES_TIER_KEYS'] = fresh['NOTES_TIER_KEYS'] + ('NOT_A_PROFILE_KEY',)
+    drifted = []
+    fresh['check_notes'](manifest, drifted)
+    expect(any('NOT_A_PROFILE_KEY' in p for p in drifted), 'the notes check must catch a key the profile does not have: ' + str(drifted))
+    broken = json.loads(json.dumps(manifest))
+    broken['files'].append({'path': 'x.md', 'kind': 'template', 'module': 'notes'})
+    del broken['tiers']['notes']
+    drifted = []
+    manage_names()['check_notes'](broken, drifted)
+    expect(len(drifted) == 2, 'the notes check must catch a missing tier and a notes module with files: ' + str(drifted))
+
+
+def case_notes_renderer_is_shared():
+    """The shipped tier and the harness's notes arm render with one function, and its output is pinned."""
+    harness = runpy.run_path(str(root / 'maintainer' / 'run_scenario.py'))
+    for name, names in (('manage.py', manage_names()), ('run_scenario.py', harness)):
+        for values, text, dropped in PINNED_NOTES_CASES:
+            got = names['render_notes'](dict(values))
+            expect(got == (text, dropped), f'{name} render_notes changed its output for {sorted(values)[:3]}:\n{got[0]}')
+    code = harness['render_notes'].__code__.co_filename
+    expect(Path(code).resolve() == (root / 'manage.py').resolve(),
+           f'run_scenario.py must use the renderer of manage.py, but its render_notes comes from {code}')
+    expect((harness['NOTES_FILE'], harness['NOTES_POINTER']) == ('AGENTS.md', ('CLAUDE.md', '@AGENTS.md\n')),
+           'the notes arm\'s file and pointer drifted')
+    defined = {node.name for node in ast.parse((root / 'maintainer' / 'run_scenario.py').read_text()).body
+               if isinstance(node, ast.FunctionDef)}
+    assigned = {t.id for node in ast.parse((root / 'maintainer' / 'run_scenario.py').read_text()).body if isinstance(node, ast.Assign)
+                for t in node.targets if isinstance(t, ast.Name)}
+    expect('render_notes' not in defined and not {'NOTES_SECTIONS', 'NOTES_INTRO'} & assigned,
+           'run_scenario.py must import the notes format from manage.py, not define its own copy')
+    imported = [name for node in ast.walk(ast.parse((root / 'manage.py').read_text())) if isinstance(node, (ast.Import, ast.ImportFrom))
+                for name in ([a.name for a in node.names] + [getattr(node, 'module', None) or ''])]
+    expect(not [n for n in imported if 'maintainer' in n or 'run_scenario' in n], 'manage.py must not import from maintainer/: ' + str(imported))
+
+
 def case_neutrality_and_sync_constants():
     forbidden = re.compile(r'(?i)\b(?:antigravity|agent-team|xhigh|read_file|view_file|auditor-advisor|'
                            r'hardware-auditor|mechanical-auditor|ux-designer|frontend-tester|FreeCADCmd)\b'
@@ -1686,6 +2879,9 @@ def table():
             d.mkdir()
             install(d, '--tier', tier)
             files = [p for p, m in module_of.items() if m in mods]
+            if not files:  # a tier with no packaged files (notes) is measured from what it writes
+                files = [p.name for p in d.iterdir() if p.is_file() and p.name != '.guidance.json']
+                sizes.update({p: (d / p).stat().st_size for p in files})
             prose = [p for p in files if p.endswith('.md') and not p.startswith(tooling) and p not in tooling]
             ag_bytes = (d / 'AGENTS.md').stat().st_size
             print(f"| {tier} | {', '.join(mods)} | {len(files)} | {sum(sizes.get(p, 0) for p in files) / 1024:.0f} | "
@@ -1745,10 +2941,32 @@ def main():
             case_v3_to_v4_upgrade,
             case_v2_to_v4_upgrade,
             case_reinstall_dry_run_and_refresh,
+            case_notes_tier_files,
+            case_notes_tier_listing,
+            case_notes_tier_tools,
+            case_notes_tier_reinstall,
+            case_notes_upgrade_moves_the_file,
+            case_notes_upgrade_replaces_the_untouched_template,
+            case_notes_upgrade_never_overwrites_notes_md,
+            case_notes_upgrade_interrupted,
+            case_notes_upgrade_keeps_project_agents,
+            case_notes_upgrade_wording,
+            case_notes_upgrade_spares_a_project_scratch_name,
+            case_notes_upgrade_ownership_outlives_the_first_upgrade,
+            case_notes_upgrade_check_in_a_subdirectory,
+            case_notes_upgrade_check_reports_a_lost_pointer_edit,
+            case_notes_upgrade_plan_agrees_with_install,
+            case_notes_upgrade_says_no_notes_md_is_written,
+            case_notes_file_and_the_project_verifier,
+            case_notes_downgrade_refused,
+            case_notes_checks,
         ):
             if case(tmp) is False:
                 skipped.append(case.__name__)
     case_maintainer_role_rendering()
+    case_notes_renderer_is_shared()
+    case_notes_carry_is_gone()
+    case_notes_outputs_never_promise_a_carry()
     case_neutrality_and_sync_constants()
     if problems:
         print('\n'.join(problems))
@@ -1756,7 +2974,7 @@ def main():
     suffix = f" ({len(skipped)} skipped: {', '.join(skipped)})" if skipped else ''
     print('Install tests OK: tiers, design policy, selective skills & sync, generated tables & enterprise rows, guardrails, '
           'exclusions/deps/timeouts/docs mode, walk skips, tools & defaults, maintainer roles, agent-team interop, '
-          'v4/v3/v2 upgrades, and neutrality.'
+          'v4/v3/v2 upgrades, the notes tier, and neutrality.'
           + suffix)
 
 

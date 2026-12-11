@@ -1,0 +1,6 @@
+{
+  "name": "spec-compiler",
+  "description": "Always-on Spec-Compiler overlay: front-loaded static read-only planner and reviewer across 4 CLIs.",
+  "files": "files",
+  "agents_append": "AGENTS.append.md"
+}

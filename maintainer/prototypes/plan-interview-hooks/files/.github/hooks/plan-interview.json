@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "type": "command",
+        "matcher": "edit|create|apply_patch",
+        "bash": "python3 .github/hooks/plan_interview_hook.py gate",
+        "powershell": "python .github/hooks/plan_interview_hook.py gate",
+        "cwd": ".",
+        "timeoutSec": 10
+      }
+    ],
+    "agentStop": [
+      {
+        "type": "command",
+        "bash": "python3 .github/hooks/plan_interview_hook.py stop",
+        "powershell": "python .github/hooks/plan_interview_hook.py stop",
+        "cwd": ".",
+        "timeoutSec": 10
+      }
+    ]
+  }
+}
