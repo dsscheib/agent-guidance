@@ -29,7 +29,7 @@ Never put a unique rule only in a tool adapter.
 ## Specialist agents
 This package installs no specialist agents into projects (`agent-team` or hand-authored agents live in `.claude/agents/`, `.codex/agents/`, `.github/agents/`, `.agents/agents/`). Neither `scripts/verify.py` nor `manage.py --sync DIR` touches project agent files, team domain skills, or sections appended below the generated markers in `AGENTS.md`. In this template repository only, `manage.py --sync` generates maintainer team files from `maintainer/roles/`. Antigravity static reviewers with `read_file` have no local search or command execution, so pass explicit paths or diffs (subagent config checked 2026-12-01 on agy 1.5.21).
 
-The install test checks that both packages coexist on disk. It cannot verify that a trusted client loads the role or can dispatch its configured model. Use [agent-team's runtime smoke guide](https://github.com/dsscheib/agent-team/blob/ff7c6bb/docs/runtime-smoke.md) to distinguish profile discovery, tool access, and account model availability.
+The install test checks that both packages coexist on disk. It cannot verify that a trusted client loads the role or can dispatch its configured model. Use [agent-team's runtime smoke guide](https://github.com/dsscheib/agent-team/blob/af29bab/docs/runtime-smoke.md) to distinguish profile discovery, tool access, and account model availability.
 
 ## Shipped guardrails
 - **`.claude/settings.json`** asks before `git reset --hard`, `git clean`, `git branch -D`, `git rebase`, `git checkout --`, and `gh pr review` (plus `gh pr merge` and `gh release create` at `enterprise`), and denies reading `.env` and `.env.*.local`. Personal overrides go in `.claude/settings.local.json` (git-ignored).

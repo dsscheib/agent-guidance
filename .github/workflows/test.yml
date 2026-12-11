@@ -24,7 +24,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: dsscheib/agent-team
-          ref: ff7c6bbe48097597acac502e3c182eb42d403d8b
+          ref: af29bab8ceb40abfbafaaff30b96b0738e01d2ca  # agent-team v2
           path: agent-team
           persist-credentials: false
       - uses: actions/setup-python@v5
