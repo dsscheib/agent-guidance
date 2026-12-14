@@ -5,21 +5,22 @@ what the record does and does not show. A case study is an observation of one pr
 arm and no repeat runs, so it cannot say what another setup would have produced; the controlled comparisons are in the
 [December 2026 study](V5_STUDY.md).
 
-**Adding one.** Add a section at the end with the same six headings as the first, at most about 100 lines, and a row in
+**Adding one.** Add a section at the end with the same six headings as the first, at most about 120 lines, and a row in
 the table below. Write it from the session transcripts and the project's own records, which stay outside this
 repository, and say which parts of them were read. Leave out hostnames, addresses, account names and credentials. Give
 token counts as the tools report them; do not convert them to money unless the tool reports a price.
 
 | Project | Dates | Kind of work | Guidance | Team | Tool and models |
 |---|---|---|---|---|---|
-| [Pintray](#pintray-december-2026) | 2026-12-12 to 13 | New build, design first | `4.1`, `internal` tier, `ui` feature | agent-team `v2`: `implementer`, `auditor-advisor` | Codex CLI `0.177.3`: Astra, Sol, Terra |
+| [Pintray](#pintray-december-2026) | 2026-12-12 to 14 | New build, design first, then rework to the design | `4.1`, `internal` tier, `ui` feature | agent-team `v2`: `implementer`, `auditor-advisor` | Codex CLI `0.177.3`: Astra, Sol, Terra |
 
 ## Pintray, December 2026
 
-Status: in progress. Four of six milestones are built and audited; nothing is released. Written 2026-12-13 from the
-Codex session transcripts (58 session files) and the project's `docs/OPEN_WORK.md`. Read in full: the owner's messages
-and every final reply in the main sessions, and the final reports of each implementer and auditor. Not read:
-individual tool calls, and the briefs the supervisor sent to its agents, which the transcripts store encrypted.
+Status: in progress. Six milestones are built, audited and merged; the build did not match the approved design, and
+the first of several rework iterations is accepted. Nothing is released. Written 2026-12-13 and revised 2026-12-14
+from the Codex session transcripts (98 session files) and the project's `docs/OPEN_WORK.md`. Read in full: the
+owner's messages and every final reply in the main sessions, and the final reports of the auditors. Counted but not
+read: tool calls. Not readable: the briefs the supervisor sent to its agents, which the transcripts store encrypted.
 
 ### The project and its setup
 
@@ -28,15 +29,13 @@ single-page app, meant to run on a small ARMv7 NAS. The owner already had two wo
 another stack and wanted a third with a new design, to learn the stack and compare them. The repository is private.
 
 - **Guidance.** Version `4.1` at the `internal` tier with the `ui` feature, installed for Codex only.
-- **Team.** agent-team `v2` with two roles: `implementer` (Terra, medium effort, with Sol and then Astra as its
-  authored steps up) and `auditor-advisor` (Astra at `xhigh`; 6.2 for the first audit, 6.3 after the owner changed
-  the pin).
+- **Team.** agent-team `v2` with two roles: `implementer` (Terra, medium effort) and `auditor-advisor` (Astra at
+  `xhigh`; 6.2 for the first audit, 6.3 after the owner changed the pin).
 - **Primary sessions.** The owner chose the model for each phase: Sol at high effort to bootstrap and write
   requirements, Astra 6.3 at high effort for all design work, Sol at high effort to supervise each milestone.
-- **How the owner worked.** Short requests throughout ("Let's do it", "I like it", "What's next?"). No code was
-  allowed until the screens were settled: "I'd like to finalize the screens as much as possible before we start
-  building." Each milestone ran as one fresh session under a standing goal that named only `AGENTS.md`,
-  `PROJECT_PROFILE.md`, `docs/OPEN_WORK.md` and the milestone number.
+- **How the owner worked.** No code was allowed until the screens were settled. Each milestone then ran as one fresh
+  session under a standing goal that named `AGENTS.md`, `PROJECT_PROFILE.md`, `docs/OPEN_WORK.md` and the milestone
+  number and, from milestone 3, ended "fix every issue it finds until the auditor finds no more problems".
 
 ### What happened
 
@@ -44,95 +43,95 @@ Times are the owner's local time.
 
 | Phase | When | Primary model | Result |
 |---|---|---|---|
-| Bootstrap and requirements | 12th, 11:19 to 11:42 | Sol, high | Guidance and team installed; 24 requirements with acceptance checks, drawn from the two earlier apps; an implementation plan of six milestones; no code |
-| Design | 12th, 11:43 to 19:49 | Astra 6.3, high | Three interface proposals, then a hybrid the owner chose; every workflow prototyped for desktop and phone in both themes; a design portfolio of about 140 pages, 160 part illustrations, a permissions matrix; each decision recorded in `docs/UI.md` or the requirements as it was made |
-| Milestone 1: runtime and fixtures | 12th, 19:51 to 21:26 | Sol, high, alone | About 12 minutes of agent work; the rest was the owner setting up access to the NAS for the native check |
-| Milestone 2: accounts, inventory, projects | 12th, 21:28 to 22:34 | Sol, high, with three Terra implementers and a fourth for repairs | Built in 30 minutes; audit and one round of fixes took another 20 |
-| Milestone 3: storage, labels, catalog, stocktakes | 12th, 22:37 to 23:29; owner's trial on the 13th | Sol, high, with two Terra implementers and two Sol workers | 52 minutes including the audit rounds |
-| Milestone 4: picking, suppliers, offline app | 13th, 11:05 to 11:40 | Sol, high, with three Sol workers | 35 minutes including a 17-finding audit and its rechecks |
+| Bootstrap and requirements | 12th, 11:19 to 11:42 | Sol | 24 requirements with acceptance checks and a six-milestone plan grouped by technical capability; no code |
+| Design | 12th, 11:43 to 19:49 | Astra | An interactive prototype of every workflow for desktop and phone in both themes, a 139-page portfolio and 160 part illustrations; `docs/UI.md` describes each decision in prose and links to the prototype 83 times |
+| Milestones 1 to 4 | 12th, 19:51 to 13th, 11:40 | Sol, with Terra implementers and Sol workers | Runtime, accounts, inventory, projects, storage, labels, stocktakes, picking, suppliers, offline app; each audited, with 6, 5 and 17 findings in the audits whose counts were reported |
+| Milestone 5: import, export, recovery, packaging | 13th, 22:59 to 14th, 00:03 | Sol, with two Terra implementers | First audit with a shell; several rounds; release gates passed |
+| Milestone 6: acceptance | 14th, 10:58 to 11:41 | Sol, with two Sol workers | The owner asked for a whole-project audit against the design before any test on the NAS; the auditor signed off in 37 minutes |
+| Retrospective | 14th, 12:02 to 12:13 | Astra | The owner: what was built "does not look or work like the design I approved" |
+| Rework iteration 1: shared shell | 14th, 12:20 to 17:55 | Sol implementing, Astra coaching the owner in a second pane | Header, navigation, theme control and More menu rebuilt from the prototype's own markup, styles and drawings; three audits; accepted and committed |
 
-By the end of milestone 4 the tracked files held roughly 27,000 lines of Go, Vue and TypeScript and 11 migrations,
-with 25 new files not yet added, and the browser suite had 48 tests. Earlier milestones ran that suite in Chromium,
-Firefox and WebKit.
+Tokens, as Codex reported them: about 1,344 million in all, about 98% of it cached input. About 1,104 million came
+before the retrospective and about 240 million after it.
 
-Tokens, as Codex reported them for the 50 session files from design onward: about 500 million, of which about 98% was
-cached input. The bootstrap session added about 3 million.
-
-| Role | Model and effort | Sessions | Tokens (millions) |
-|---|---|---|---|
-| Milestone supervisors | Sol, high | 5 | 187 |
-| Design | Astra 6.3, high | 2 | 129 |
-| `implementer` | Terra, medium | 6 | 74 |
-| Workers the supervisor started without a role | Sol, high | 5 | 54 |
-| `auditor-advisor` | Astra, xhigh | 3 | 32 |
-| Source auditor without a role (milestone 4) | Sol, high | 1 | 11 |
-| Codex's own command review | `codex-auto-review`, low | 27 | 14 |
+| Use | Model | Tokens (millions) |
+|---|---|---|
+| Primary sessions: bootstrap, milestone supervisors, rework implementer | Sol, high | 620 |
+| `implementer` | Terra, medium | 264 |
+| Primary sessions: design, retrospective, coaching | Astra 6.3, high | 142 |
+| `auditor-advisor` | Astra, xhigh | 138 |
+| Workers the supervisor started without a role | Sol, high | 122 |
+| Codex's own command review | `codex-auto-review` | 57 |
 
 ### What the extra spending found
 
-- **The audit failed a milestone the verifier had passed.** Milestone 2 reported
-  `Verification: complete (development gates: 4 passed)` with the browser suite green in three browsers, and the
-  supervisor called it complete. The owner asked for an audit before moving on. The auditor found six defects by
-  reading source, three of them high severity: a temporary password could be resubmitted as its own replacement, a
-  stale edit form could overwrite another editor's changes, and a late response could point reservations and picks at
-  the wrong project. The supervisor's next reply began: "Milestone 1 passed the independent audit. Milestone 2 did
-  not. Hold milestone 3." All six were fixed with regressions and rechecked.
-- **Later milestones had the same pattern.** After milestone 2 the owner wrote the audit into each goal ("fix every
-  issue it finds until the auditor finds no more problems"). Milestone 3 went through several rounds, with five
-  findings in the last. Milestone 4's source audit returned 17 findings on a candidate whose focused tests passed;
-  the first recheck left three open, two further edge cases followed, and then it cleared.
-- **The cheaper implementer declined work beyond it.** In milestone 3 a Terra `implementer` was given storage and
-  labels, replied that the scope needed "a major migration and cross-cutting implementation beyond this specialist's
-  configured scope", and changed no files. The supervisor gave the work to Sol workers.
-- **The owner's own trial found what tests and audit both missed.** Attachment upload failed in the owner's browser
-  with files chosen from disk. The automated tests had used in-memory files over HTTPS. It was fixed with a
-  regression the same morning.
-- **The design phase removed decisions from the build.** The owner was asked nothing about product behaviour during
-  milestones 2 to 4. Questions that did reach the owner there were about commits, NAS access and the owner's trial.
-- **Records carried the work across contexts.** The two design sessions compacted six times between them, and each
-  milestone began in a fresh session on a different model. Each picked up from the three named files. Asked whether to restart after the
-  compactions, the design session answered that the decisions were in the project's documents, and they were.
+- **Audits found engineering defects the verifier had passed.** Milestone 2 reported
+  `Verification: complete (development gates: 4 passed)` with the browser suite green in three browsers. The owner
+  asked for an audit, and it found six defects by reading source, three of them high severity. Milestones 3 to 5
+  repeated the pattern, and each finding was fixed with a regression and rechecked.
+- **Those audits did not find that the build had left the design.** Counting tool calls that name the prototype
+  file: 466 in the design sessions, one across the milestone 4 supervisor, workers and auditors, and none in
+  milestone 5. The builders read `docs/UI.md` a few times each and seldom followed its links. Milestones 2 to 5 had
+  no exit criterion about the design; the plan first required a comparison in milestone 6.
+- **A whole-project audit asked to confirm no gaps confirmed it.** The milestone 6 auditor reported all pages
+  rendered and all 31 walkthrough examples exercised, and confirmed "zero remaining functionality gaps against the
+  approved baseline and zero remaining defects". Within the hour a comparison of the shell alone measured a header 4
+  pixels short, a More menu 100 pixels narrow, a different breakpoint, and two behaviours that differed.
+- **A narrow audit with a different brief found defects every time.** In iteration 1 the same role on the same model
+  was given one workflow, told to derive its criteria from the design before seeing the implementer's report, and
+  told not to produce a zero-defect conclusion. It returned six findings after the owner had passed the header by
+  eye. A fresh auditor on the repaired candidate found five more that the new regressions had missed.
+- **The owner's own trials found what audits missed.** Attachment upload failed with files chosen from disk; the
+  offline screen appeared with the server up; the page shifted sideways when a scrollbar appeared. Two other things
+  the owner noticed in iteration 1 were faithful to the prototype, and the owner changed the design.
+- **Records carried the work across contexts.** Each milestone began in a fresh session on a different model and
+  picked up from the three named files. The same records did not carry the look and behaviour of the screens.
 
 ### What it does not show
 
-- **No comparison.** Nothing here shows what a cheaper configuration would have built or missed. The record shows
-  that the audit and the owner's trial each caught real defects after the gates passed. It does not show that the
-  defects would have reached a release without them, or that a cheaper auditor would have missed them.
-- **Not finished.** Milestones 5 and 6 remain, covering import and export, the search API, migration from the
-  earlier apps, and backup. Phone, printer and live supplier checks are open. Milestone 4 was uncommitted when this
-  was written.
-- **Not the most expensive option everywhere.** The owner moved implementation from Astra to Sol "to save some
-  tokens", and routine work went to Terra. The spending that this record supports was on design and on review.
-- **Audit independence varied.** The milestone 4 source audit ran on Sol, the model that supervised and wrote that
-  milestone, in a fresh context. The Astra auditor saw only excerpts there and cleared one part of the design.
+- **No comparison.** Nothing here shows what another configuration would have built. The owner's assumption is that
+  holding each milestone to the design from the start would have cost less than recovering it afterwards; one
+  iteration of recovery is too little to test that, and the original build has no fidelity arm.
+- **Not whether the change of model caused the drift.** Design ran on Astra and the build on Sol and Terra. The
+  owner wonders whether leaving Astra to plan and delegate throughout would have cost less overall. The record
+  cannot separate the model from the plan's shape, the missing criterion, or what the encrypted briefs said.
+- **Not finished.** Iteration 1 covered the shell only and used about 240 million tokens for 546 added lines of app
+  source and 1,315 of tests and comparison tooling. Every workflow screen remains, as do all tests on the NAS.
+- **Exact fidelity was not reached.** Measured sizes match the prototype, but the full pixel comparison still
+  reports differences; some were traced to browser rendering and some are unexplained. The owner accepted with
+  those recorded as open.
 - **Speed is one owner's.** The owner knew the domain from two earlier apps and answered within minutes.
 
 ### Friction
 
-- **The auditor role could not read source.** The Codex `auditor-advisor` profile has no shell. In milestone 3 the
-  supervisor converted source to images for it, and that auditor used 30 million tokens. The project's retrospective
-  added a rule to confirm the auditor's read access at the start. In milestone 4 the auditor still had none, asked
-  for excerpts twice, and the supervisor started a second, unnamed agent with a shell to do the source review.
+- **The auditor role could not read source until milestone 5.** The Codex `auditor-advisor` profile had no shell.
+  In milestone 3 the supervisor converted source to images for it, and that audit used 30 million tokens; in
+  milestone 4 the supervisor started a second, unnamed agent to read source. agent-team `3af1dd4` (2026-12-13)
+  stopped disabling the shell, and the milestone 5 auditor read the diff directly and used 20 million.
+- **The owner tested the wrong build twice.** The trial launcher left an older process running after a rebuild, and
+  later a port served the original tree while the candidate sat in a separate worktree. The coach then required the
+  worktree path, branch and port in every set of trial steps, and checked the served binary's hash.
+- **The screenshot comparison had to be made repeatable first.** Two captures of the unchanged prototype differed
+  by 2,736 pixels because of a tap highlight. Reference against reference came before reference against candidate.
+- **The full verifier failed under load.** One browser test timed out twice until the suite ran on one worker, and
+  browsers crashed when captures ran beside it.
 - **The documentation check failed through the whole design phase.** The project had no first commit for seven
-  hours, and `verify.py --verify docs` rejected the uncommitted files each time; the session fell back to the full
-  check and said so in six replies.
-- **The full verifier was rerun while fixes were still moving.** The retrospective changed this to focused tests
-  during a fix and the full check on the integrated candidate.
-- **The trial steps in the completion replies were too thin to follow.** After milestone 3 the owner asked "How do I
-  run local UAT?" and then had a rule added to the project profile requiring setup, numbered steps and expected
-  results in every milestone reply.
-- **The audit was not prompted.** At the `internal` tier nothing asked for an independent review at the end of
-  milestone 2. The owner asked.
+  hours, and `verify.py --verify docs` rejected the uncommitted files each time.
+- **Neither the audit nor usable trial steps were prompted.** The owner asked for the first audit, and had a rule
+  added to the project profile requiring setup, numbered steps and expected results in every milestone reply.
 
 ### Questions for the package
 
 These are observations from one project. None is a decided change.
 
 1. Should the supervisor rule on local trial steps say what a usable set contains (setup, numbered steps, expected
-   results), since the owner had to add that?
+   results, and which build is being served), since the owner had to add that?
 2. Should `--verify docs` work in a project with no commits yet, where every file is uncommitted?
 3. Should a new build with specialists installed prompt for an independent review at a milestone boundary, or does
    that belong in the owner's request, as it ended up here?
-4. The auditor's missing read access belonged to agent-team, not this package, and cost more than anything else in
-   the record. agent-team `3af1dd4` (2026-12-13) stops disabling the shell for Codex reviewers; the project's
-   profile was changed to match the same day. No audit has run with it yet.
+4. When a project has an approved design artifact, should each iteration that touches a screen be accepted against
+   that artifact, with evidence the owner can look at, and not against a prose description that links to it?
+5. Should an auditor report each item it checked as matching, an approved deviation, open or unverified, in place
+   of one verdict? The request to iterate "until the auditor finds no more problems" ended when the auditor said so.
+6. Is fidelity cheaper to hold from the first milestone than to recover afterwards? This project will have the
+   recovery cost; it will not have the other.
