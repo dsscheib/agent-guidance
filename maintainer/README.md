@@ -41,6 +41,7 @@ Earlier v1–v3 work used ~50-file installs; Version 4 cut that to lean, tiered 
 | [RESULTS.md](RESULTS.md) | Clean v4 log of scenario runs (v1–v3 archive at commit `ce9ffe2`) |
 | [AUDIT.md](AUDIT.md) | Independent pre-release / consequential-merge audit checklist |
 | [V5_STUDY.md](V5_STUDY.md) | December 2026 study report (draft; run to decide what a version 5 should contain, and what changed ships as 4.1): models, planning, review and delegation on two held-out task sets and on a real project, with what an engineering lead can do with it |
+| [CASE_STUDIES.md](CASE_STUDIES.md) | Real projects built with the package, one section each: setup, what happened, what the record shows and does not, friction, and questions for the package. Observations without a control arm; first entry Pintray (December 2026, Codex with agent-team `v2`) |
 | [V5_SPEC_COMPILER_STUDY.md](V5_SPEC_COMPILER_STUDY.md) | Version 5 Spec-Compiler vs. right-sized solo study, Copilot token economics, and 348-run cross-vendor benchmarks (development batches only; superseded by V5_STUDY.md for conclusions) |
 | [`run_scenario.py`](run_scenario.py) & [`scenarios.json`](scenarios.json) | Reproducible scenario fixture builder and machine-readable scenario definitions |
 | [`test_install.py`](test_install.py) | Deterministic test suite for `--install`, tiers (the `notes` tier and its move to `NOTES.md` included), tools, budgets, `--verify`, `agent-team` interop, and upgrades |
