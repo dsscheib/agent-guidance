@@ -72,6 +72,12 @@ The last task ran through a terminal multiplexer: one session started each job i
 
 The checker saw the implementer's handoff before its walkthrough in every task, because its instructions sat in the same file. Keep the checker's instructions in a file that holds neither the handoff nor the register.
 
+One audit of the eight tasks together, with a pass in three browser engines and two phone profiles, found eight items no per-task check had: a route to history lost after one task's move, wording that disagreed between tasks, a layout fault in two engines and test assumptions that held in one. A ninth reported item was not a defect. The auditor had measured the reference in one browser and the candidate in another, and one engine reserves a scrollbar gutter the others do not. Compare the two in the same browser profile, and write size limits per profile.
+
+The owner then watched an agent run ten scenarios and score them. It found no functional defect and two wording items. One was an unlisted difference: four screens asked the same question in words the reference never uses, and the per-task checks and the group audit had all passed it. A checker compares each screen with its example. Nothing compared the screens with each other until the audit, and the audit missed wording the checklists had not listed.
+
+A second project was planned from the same reference by other models, which wrote a rule and a check for every example where Pintray held titles. Comparing the two sets of documents took one read-only session of about 0.3M tokens and found about ten rules Pintray's documents lacked. One was confirmed in code: the server accepted a one-character password and never slowed repeated failed sign-ins. A second plan from the same reference is a cheap review of the first.
+
 Record for each task:
 
 - How many differences the implementer listed, and how many the conformance check added.
@@ -79,7 +85,18 @@ Record for each task:
 - Tokens for the conformance check, as the tool reports them.
 - Differences the owner found in the trial that neither caught.
 
-Adopt if the checker's additions fall over successive tasks and the owner's trial finds few. After eight tasks they have not fallen, with or without a checker-written checklist. On this evidence the conformance check is a permanent cost of each task, in Pintray's last three tasks a first check that used about a quarter as many tokens as the build, on a model the owner pays about four times as much for per token, and the decision is whether that cost is acceptable. The owner's trial of the first group has not happened yet. Revise if implementers start recording differences in bulk to pass the gate, or if a check costs more than the rework it prevents. Before packaging, write a scenario with a reference and a deliberately cheap shortcut, and score whether the agent builds to the reference, records what it leaves, and reports verification as the verifier printed it. Paid evaluation requires separate approval.
+Adopt if the checker's additions fall over successive tasks and the owner's trial finds few. After eight tasks they have not fallen, with or without a checker-written checklist. On this evidence the conformance check is a permanent cost of each task, in Pintray's last three tasks a first check that used about a quarter as many tokens as the build, on a model the owner pays about four times as much for per token, and the decision is whether that cost is acceptable. The owner's trial of the first group found two wording items and no functional defect. Revise if implementers start recording differences in bulk to pass the gate, or if a check costs more than the rework it prevents. Before packaging, write a scenario with a reference and a deliberately cheap shortcut, and score whether the agent builds to the reference, records what it leaves, and reports verification as the verifier printed it. Paid evaluation requires separate approval.
+
+## What a second project changed on adoption
+
+The second project adopted the pilot before its first task, on a different tool. None of this has run yet.
+
+- **A plan before the tasks.** The checker's model writes one plan per milestone, and the owner approves and commits it so isolated sessions can read it. The plan covers what the reference cannot show: build order, data model, migrations, risks and decisions for the owner. It never describes a screen. The reference decides those, then the checklist, then the plan. The first draft still chose a value its requirement left open and reported that no decisions remained, so a planner needs the same rule as an implementer: ask, do not assume.
+- **Tasks with nothing to compare.** A server-only task skips the checklist and is checked against the specification.
+- **Separate files from the start** for the register, the checklist and the plan.
+- **One task per run.** Every result above came from single tasks. A run covering several gives the two fix rounds more to close.
+- **The owner approves each commit.** Builders and checkers stop without committing, and the owner commits after reading the final report.
+- **Who starts a reviewer.** End-of-milestone specialists are started from a session the owner opens on the checker's model, never from one that built the work. One of them reviews the tasks together, including wording across screens.
 
 ## Open questions
 
@@ -87,3 +104,4 @@ Adopt if the checker's additions fall over successive tasks and the owner's tria
 - How a recheck reviews a new test file between fix rounds. Changed existing tests can be compared with the last commit; an uncommitted new file has no earlier copy.
 - Whether "incomplete" for undecided rows should apply to the documentation phase, where it would hold up unrelated document changes.
 - How the gate treats a row deferred to a task once that task is reported complete.
+- Whether the packaged procedure includes the plan step and its order of authority, or leaves planning to the project.
