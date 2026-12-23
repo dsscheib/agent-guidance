@@ -37,6 +37,10 @@ Earlier v1–v3 work used ~50-file installs; Version 4 cut that to lean, tiered 
 
 | File or folder | Purpose |
 |---|---|
+| [OPEN_WORK.md](OPEN_WORK.md) | Pending maintainer decisions about the guidance package |
+| [ITERATION_REVIEW.md](ITERATION_REVIEW.md) | Proposal for configurable workflow reviews, comparison with approved designs and owner acceptance |
+| [DECISION_TRANSPARENCY.md](DECISION_TRANSPARENCY.md) | Proposal for surfacing product trade-offs before implementation and disclosing exceptions at handoff |
+| [REFERENCE_CONFORMANCE.md](REFERENCE_CONFORMANCE.md) | Proposal for treating an approved reference as the target, with a verification gate for undecided differences and a conformance check |
 | [SCENARIOS.md](SCENARIOS.md) | Active scenario catalog, pass criteria, and instructions for manual and automated runs |
 | [RESULTS.md](RESULTS.md) | Clean v4 log of scenario runs (v1–v3 archive at commit `ce9ffe2`) |
 | [AUDIT.md](AUDIT.md) | Independent pre-release / consequential-merge audit checklist |
