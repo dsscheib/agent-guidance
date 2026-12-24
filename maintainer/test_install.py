@@ -2832,6 +2832,43 @@ def case_notes_renderer_is_shared():
     expect(not [n for n in imported if 'maintainer' in n or 'run_scenario' in n], 'manage.py must not import from maintainer/: ' + str(imported))
 
 
+def case_docs_only_covers_only_uninstalled_records(tmp):
+    manage = runpy.run_path(str(root / 'manage.py'))
+    outside, changed = manage['outside_docs_only'], manage['changed_paths']
+    expect(outside(['MAINTAINING.md', 'CHANGELOG.md', 'maintainer/OPEN_WORK.md', 'maintainer/RESULTS.md']) == [],
+           '--docs-only must cover the change log and top-level maintainer records')
+    refused = ['AGENTS.md', 'README.md', 'docs/OPEN_WORK.md', 'docs/procedures/upgrade-guidance.md', 'manage.py',
+               'scripts/verify.py', 'PACKAGE_MANIFEST.json', 'maintainer/test_install.py', 'maintainer/scenarios.json',
+               'maintainer/roles/guidance-editor.md', 'maintainer/harness/score.py', 'maintainer/fixtures/web-app/README.md',
+               'maintainer/OPEN_WORK.md.bak', 'xmaintainer/OPEN_WORK.md']
+    expect(outside(['maintainer/OPEN_WORK.md'] + refused) == refused,
+           '--docs-only must refuse installed files, code, roles, fixtures and look-alike paths: ' + str(outside(refused)))
+    expect(outside(None) != [], '--docs-only must refuse when git cannot list the changes')
+
+    repo = tmp / 'docs-only-repo'
+    (repo / 'maintainer').mkdir(parents=True)
+    git = lambda *args: subprocess.run(['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                                        *args], capture_output=True, text=True)
+    expect(changed(repo) is None, 'changed_paths must return None outside a git repository')
+    git('init', '-q', '-b', 'main')
+    (repo / 'AGENTS.md').write_text('rules\n')
+    (repo / 'MAINTAINING.md').write_text('log\n')
+    git('add', '-A'), git('commit', '-q', '-m', 'base')
+    git('checkout', '-q', '-b', 'change')
+    (repo / 'MAINTAINING.md').write_text('log\nrow\n')
+    git('commit', '-q', '-am', 'committed on the branch')
+    expect(changed(repo) == ['MAINTAINING.md'], 'changed_paths must list a change committed on the branch: ' + str(changed(repo)))
+    expect(outside(changed(repo)) == [], 'a committed MAINTAINING.md row alone is a documentation-only change')
+    (repo / 'AGENTS.md').write_text('rules changed\n')
+    (repo / 'maintainer' / 'NOTE.md').write_text('new\n')
+    expect(changed(repo) == ['AGENTS.md', 'MAINTAINING.md', 'maintainer/NOTE.md'],
+           'changed_paths must add uncommitted and untracked files: ' + str(changed(repo)))
+    expect(outside(changed(repo)) == ['AGENTS.md'], 'an uncommitted AGENTS.md edit must be refused')
+
+    r = run_manage(root, '--help')
+    expect('--docs-only' in r.stdout, 'manage.py --help must list --docs-only')
+
+
 def case_neutrality_and_sync_constants():
     forbidden = re.compile(r'(?i)\b(?:antigravity|agent-team|xhigh|read_file|view_file|auditor-advisor|'
                            r'hardware-auditor|mechanical-auditor|ux-designer|frontend-tester|FreeCADCmd)\b'
@@ -2960,6 +2997,7 @@ def main():
             case_notes_file_and_the_project_verifier,
             case_notes_downgrade_refused,
             case_notes_checks,
+            case_docs_only_covers_only_uninstalled_records,
         ):
             if case(tmp) is False:
                 skipped.append(case.__name__)
@@ -2974,7 +3012,7 @@ def main():
     suffix = f" ({len(skipped)} skipped: {', '.join(skipped)})" if skipped else ''
     print('Install tests OK: tiers, design policy, selective skills & sync, generated tables & enterprise rows, guardrails, '
           'exclusions/deps/timeouts/docs mode, walk skips, tools & defaults, maintainer roles, agent-team interop, '
-          'v4/v3/v2 upgrades, the notes tier, and neutrality.'
+          'v4/v3/v2 upgrades, the notes tier, the documentation-only check, and neutrality.'
           + suffix)
 
 

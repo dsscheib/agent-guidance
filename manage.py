@@ -2015,7 +2015,36 @@ def placeholders(files, manifest):
     return counts
 
 
-def run_template_checks(manifest, errors, require=None):
+# Documents the package never installs and no test suite reads: the change log and the
+# maintainer's own top-level records (proposals, case studies, results, open work).
+DOCS_ONLY = re.compile(r'(?:MAINTAINING|CHANGELOG)\.md|maintainer/[^/]+\.md')
+
+
+def changed_paths(base=root):
+    """Paths that differ from the main branch, committed or not, or None when git cannot say."""
+    def git(*args):
+        r = subprocess.run(['git', '-C', str(base), *args], capture_output=True, text=True)
+        return r.stdout if r.returncode == 0 else None
+    for main in ('origin/main', 'main'):
+        fork = git('merge-base', 'HEAD', main)
+        if fork:
+            break
+    else:
+        return None
+    changed, untracked = git('diff', '--name-only', fork.strip()), git('ls-files', '--others', '--exclude-standard')
+    if changed is None or untracked is None:
+        return None
+    return sorted(set((changed + untracked).split()))
+
+
+def outside_docs_only(paths):
+    """The changed paths that --docs-only does not cover; None (git could not say) covers nothing."""
+    if paths is None:
+        return ['(git could not list the changes)']
+    return [p for p in paths if not DOCS_ONLY.fullmatch(p)]
+
+
+def run_template_checks(manifest, errors, require=None, docs_only=False):
     files = list(walk(include_repo_only=True, manifest=manifest))
     exempt = tuple(manifest.get('shim_exempt', []))
     repo_only = () if (root / 'maintainer').is_dir() else tuple(manifest.get('repo_only', []))
@@ -2048,11 +2077,20 @@ def run_template_checks(manifest, errors, require=None):
         if rel(path) not in listed and path != manifest_path and rel(path) not in maintainer_agents:
             errors.append(f'Unlisted file {rel(path)}; add it to the manifest or to repo_only')
 
-    for label, cmd in (
+    suites = (
         ('Install tests', [sys.executable, '-B', str(root / 'maintainer' / 'test_install.py')]),
         ('Scorer tests', [sys.executable, '-B', str(root / 'maintainer' / 'harness' / 'test_score.py')]),
         ('Scenario fixtures', [sys.executable, str(root / 'maintainer' / 'run_scenario.py'), '--check']),
-    ):
+    )
+    if docs_only:
+        outside = outside_docs_only(changed_paths())
+        if outside:
+            errors.append('--docs-only covers only MAINTAINING.md, CHANGELOG.md and maintainer/*.md; run without it for: '
+                          + ', '.join(outside[:8]) + (' ...' if len(outside) > 8 else ''))
+        else:
+            print('Install tests, scorer tests and scenario fixtures: not run (--docs-only). CI runs them on the pull request.')
+        suites = ()
+    for label, cmd in suites:
         if Path(cmd[-2] if cmd[-1] == '--check' else cmd[-1]).is_file():
             r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode:
@@ -2101,6 +2139,9 @@ def main():
     parser.add_argument('--sync', metavar='DIR', nargs='?', const='', help='regenerate AGENTS.md tables, skill wrappers, and (in template mode) maintainer agents')
     parser.add_argument('--sync-adapters', action='store_true', help='alias for --sync in the template repository')
     parser.add_argument('--update-manifest', action='store_true', help='refresh PACKAGE_MANIFEST.json hashes (template mode)')
+    parser.add_argument('--docs-only', action='store_true',
+                        help='template mode: skip the test suites when the change touches only MAINTAINING.md, CHANGELOG.md '
+                             'and maintainer/*.md; refused for any other change')
     args = parser.parse_args()
 
     if args.project:
@@ -2146,7 +2187,7 @@ def main():
         update_manifest(manifest, errors)
     if not template:
         sys.exit('Run manage.py from the agent-guidance template repository (use scripts/verify.py inside installed projects).')
-    run_template_checks(manifest, errors, args.require)
+    run_template_checks(manifest, errors, args.require, args.docs_only)
 
 
 if __name__ == '__main__':
