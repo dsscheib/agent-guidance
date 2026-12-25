@@ -2965,6 +2965,73 @@ def case_notes_renderer_is_shared():
     expect(not [n for n in imported if 'maintainer' in n or 'run_scenario' in n], 'manage.py must not import from maintainer/: ' + str(imported))
 
 
+def case_docs_only_covers_only_uninstalled_records(tmp):
+    manage = runpy.run_path(str(root / 'manage.py'))
+    outside, changed = manage['outside_docs_only'], manage['changed_paths']
+    expect(outside(['MAINTAINING.md', 'CHANGELOG.md', 'maintainer/OPEN_WORK.md', 'maintainer/RESULTS.md']) == [],
+           '--docs-only must cover the change log and top-level maintainer records')
+    refused = ['AGENTS.md', 'README.md', 'docs/OPEN_WORK.md', 'docs/procedures/upgrade-guidance.md', 'manage.py',
+               'scripts/verify.py', 'PACKAGE_MANIFEST.json', 'maintainer/test_install.py', 'maintainer/scenarios.json',
+               'maintainer/roles/guidance-editor.md', 'maintainer/harness/score.py', 'maintainer/fixtures/web-app/README.md',
+               'maintainer/OPEN_WORK.md.bak', 'xmaintainer/OPEN_WORK.md']
+    expect(outside(['maintainer/OPEN_WORK.md'] + refused) == refused,
+           '--docs-only must refuse installed files, code, roles, fixtures and look-alike paths: ' + str(outside(refused)))
+    expect(outside(None) != [], '--docs-only must refuse when git cannot list the changes')
+    expect(outside(['maintainer/SCENARIOS.md']) == ['maintainer/SCENARIOS.md'],
+           '--docs-only must refuse the generated scenario catalog, which run_scenario.py --check reads')
+
+    repo = tmp / 'docs-only-repo'
+    (repo / 'maintainer').mkdir(parents=True)
+    git = lambda *args, at=None: subprocess.run(['git', '-C', str(at or repo), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                                                 '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', *args], capture_output=True, text=True)
+    expect(changed(repo) is None, 'changed_paths must return None outside a git repository')
+    git('init', '-q', '-b', 'main')
+    (repo / 'AGENTS.md').write_text('rules\n')
+    (repo / 'MAINTAINING.md').write_text('log\n')
+    git('add', '-A'), git('commit', '-q', '-m', 'base')
+    git('checkout', '-q', '-b', 'change')
+    (repo / 'MAINTAINING.md').write_text('log\nrow\n')
+    git('commit', '-q', '-am', 'committed on the branch')
+    expect(changed(repo) == ['MAINTAINING.md'], 'changed_paths must list a change committed on the branch: ' + str(changed(repo)))
+    expect(outside(changed(repo)) == [], 'a committed MAINTAINING.md row alone is a documentation-only change')
+    (repo / 'AGENTS.md').write_text('rules changed\n')
+    (repo / 'maintainer' / 'NOTE.md').write_text('new\n')
+    expect(changed(repo) == ['AGENTS.md', 'MAINTAINING.md', 'maintainer/NOTE.md'],
+           'changed_paths must add uncommitted and untracked files: ' + str(changed(repo)))
+    expect(outside(changed(repo)) == ['AGENTS.md'], 'an uncommitted AGENTS.md edit must be refused')
+
+    moved = tmp / 'docs-only-move'
+    (moved / 'maintainer').mkdir(parents=True)
+    (moved / 'code dir').mkdir()
+    (moved / 'code dir' / 'tested file.py').write_text('x = 1\n')
+    (moved / 'maintainer' / 'KEEP.md').write_text('record\n')
+    git('init', '-q', '-b', 'main', at=moved), git('add', '-A', at=moved), git('commit', '-q', '-m', 'base', at=moved)
+    git('checkout', '-q', '-b', 'change', at=moved)
+    git('mv', 'code dir/tested file.py', 'maintainer/MOVED.md', at=moved), git('commit', '-q', '-m', 'move code into the records', at=moved)
+    expect(changed(moved) == ['code dir/tested file.py', 'maintainer/MOVED.md'] and outside(changed(moved)) == ['code dir/tested file.py'],
+           'a file moved into maintainer/ must be refused through its old path, spaces intact: ' + str(changed(moved)))
+
+    # The option itself, run on a scratch copy of the package: refuse a code change, accept a record change.
+    copy = tmp / 'docs-only-package'
+    shutil.copytree(root, copy, ignore=shutil.ignore_patterns('.git', '__pycache__', '.cache'))
+    git('init', '-q', '-b', 'main', at=copy), git('add', '-A', at=copy), git('commit', '-q', '-m', 'base', at=copy)
+    git('checkout', '-q', '-b', 'change', at=copy)
+    with (copy / 'MAINTAINING.md').open('a') as log:
+        log.write('| DOC-000 | 2026-01-01 | A record-only row. | None. |\n')
+    own = lambda *args: subprocess.run([sys.executable, '-B', str(copy / 'manage.py'), *args], cwd=copy, capture_output=True, text=True)
+    accepted = own('--docs-only')
+    expect(accepted.returncode == 0 and 'not run (--docs-only)' in accepted.stdout,
+           '--docs-only must pass a change to MAINTAINING.md alone: ' + (accepted.stdout + accepted.stderr)[-300:])
+    with (copy / 'maintainer' / 'harness' / 'score.py').open('a') as code:
+        code.write('\n# changed\n')
+    refusing = own('--docs-only')
+    expect(refusing.returncode != 0 and 'run without it for: maintainer/harness/score.py' in refusing.stdout + refusing.stderr,
+           '--docs-only must refuse a code change: ' + (refusing.stdout + refusing.stderr)[-300:])
+
+    r = run_manage(root, '--help')
+    expect('--docs-only' in r.stdout, 'manage.py --help must list --docs-only')
+
+
 def case_neutrality_and_sync_constants():
     forbidden = re.compile(r'(?i)\b(?:antigravity|agent-team|xhigh|read_file|view_file|auditor-advisor|'
                            r'hardware-auditor|mechanical-auditor|ux-designer|frontend-tester|FreeCADCmd)\b'
@@ -3094,6 +3161,7 @@ def main():
             case_notes_file_and_the_project_verifier,
             case_notes_downgrade_refused,
             case_notes_checks,
+            case_docs_only_covers_only_uninstalled_records,
         ):
             if case(tmp) is False:
                 skipped.append(case.__name__)
@@ -3108,7 +3176,7 @@ def main():
     suffix = f" ({len(skipped)} skipped: {', '.join(skipped)})" if skipped else ''
     print('Install tests OK: tiers, design policy, selective skills & sync, generated tables & enterprise rows, guardrails, '
           'exclusions/deps/timeouts/docs mode, the reference differences gate, walk skips, tools & defaults, maintainer roles, agent-team interop, '
-          'v4/v3/v2 upgrades, the notes tier, and neutrality.'
+          'v4/v3/v2 upgrades, the notes tier, the documentation-only check, and neutrality.'
           + suffix)
 
 

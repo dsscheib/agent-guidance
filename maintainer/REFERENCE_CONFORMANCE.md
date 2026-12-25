@@ -1,6 +1,6 @@
 # Proposal for building to an approved reference
 
-**Decision requested** — Pilot three additions that work together: a rule that an approved reference is the target, a gate that keeps verification from reading "complete" while a difference is undecided, and a short conformance check by a fresh session. Record the decision in [maintainer open work](OPEN_WORK.md#reference-conformance). This proposal changes no installed guidance.
+**Decision requested** — Pilot three additions that work together: a rule that an approved reference is the target, a gate that keeps verification from reading "complete" while a difference is undecided, and a short conformance check by a fresh session. Record the decision in [maintainer open work](OPEN_WORK.md#reference-conformance). The maintainer adopted it on 25 December 2026 as the opt-in `reference` feature (DOC-224); the sections below keep the proposal as written, and its wording for the rule and the register's reasons differs slightly from the packaged files.
 
 ## What the owner needs to know
 
@@ -78,6 +78,12 @@ The owner then watched an agent run ten scenarios and score them. It found no fu
 
 A second project was planned from the same reference by other models, which wrote a rule and a check for every example where Pintray held titles. Comparing the two sets of documents took one read-only session of about 0.3M tokens and found about ten rules Pintray's documents lacked. One was confirmed in code: the server accepted a one-character password and never slowed repeated failed sign-ins. A second plan from the same reference is a cheap review of the first.
 
+Pintray's second group swapped the two models' roles. With the checker's model building, the first check found eight and nine unlisted differences. With the usual implementer building and the stronger model checking, it found seven and three. Weighted by the two models' rates, the tasks the stronger model built used about two-thirds more. The owner kept the cheaper model as builder.
+
+Four later tasks ran through a second command-line tool with one model in both roles, in separate sessions. The first check found three, six, five and nine unlisted differences, two of them behavior defects in one task: equivalent values no longer matched in search, and a wrong unit was saved as text. A fresh session of the builder's own model, given the reference and a checklist it wrote, still found what the builder missed. The separate session carried the result. Four tasks are too few to say a second model adds nothing.
+
+Reasons drifted in the register. A reason must begin with one of three phrases, and builders in both projects wrote "Blocked" for existing behavior they had chosen not to touch. The owner's reviewer reworded each such row as study-only or deferred before the owner accepted it. A gate that reads the first word of a reason cannot tell a block from a preference, so someone other than the builder has to read the reasons.
+
 Record for each task:
 
 - How many differences the implementer listed, and how many the conformance check added.
@@ -89,7 +95,7 @@ Adopt if the checker's additions fall over successive tasks and the owner's tria
 
 ## What a second project changed on adoption
 
-The second project adopted the pilot before its first task, on a different tool. None of this has run yet.
+The second project adopted the pilot before its first task, on a different tool and model family, with these changes. Its first milestone of six tasks has since run; the results follow the list.
 
 - **A plan before the tasks.** The checker's model writes one plan per milestone, and the owner approves and commits it so isolated sessions can read it. The plan covers what the reference cannot show: build order, data model, migrations, risks and decisions for the owner. It never describes a screen. The reference decides those, then the checklist, then the plan. The first draft still chose a value its requirement left open and reported that no decisions remained, so a planner needs the same rule as an implementer: ask, do not assume.
 - **Tasks with nothing to compare.** A server-only task skips the checklist and is checked against the specification.
@@ -98,6 +104,27 @@ The second project adopted the pilot before its first task, on a different tool.
 - **The owner approves each commit.** Builders and checkers stop without committing, and the owner commits after reading the final report.
 - **Who starts a reviewer.** End-of-milestone specialists are started from a session the owner opens on the checker's model, never from one that built the work. One of them reviews the tasks together, including wording across screens.
 
+### The second project's first milestone
+
+Five of the six tasks had screens to compare. Their first checks found five, one, four, three and four unlisted differences, and no check report named a weakened assertion.
+
+- **A cheaper checker found as much.** After two tasks the owner replaced the costlier checking model with the builder's family at a higher reasoning effort. The counts did not drop and a task cost about a quarter less at list rates.
+- **Most of a check's tokens went on reading.** One check session read three planning documents whole, about 65,000 tokens, and carried them through 68 calls. Telling the checker to find its task's entries by search, and limiting a recheck to the fix items, the screens they name and the changed tests, cut the first check from about 17M tokens to about 10M and then 9M.
+- **The project's own documents disagreed with the reference.** A verification row required an attempt in the interface that the reference's screen does not offer. The checker reported both options without choosing, the sequencing session stopped for the owner, and the owner chose the reference. The order of authority has to cover the project's verification documents, not only the plan.
+- **The handoff disclosure worked.** The reference has one name field where the product needs a display name and a sign-in name. The builder stored the input as both and said so as a material assumption in its handoff. The owner read it and asked for a separate field, which is now a recorded difference the owner requested. None of the three allowed reasons describes that.
+- **The milestone review found what per-task checks had not**, as Pintray's group audit did: the sequencing session reported ten major and twelve minor items across the six tasks, all but one closed in two fix rounds.
+- **The browser pass was blocked by tooling.** Two engines and one phone profile could not start because their browser builds and system libraries were missing. Check that every profile launches before the milestone's last task, not at its review.
+
+## Running the pilot on one machine
+
+These came from running two projects on one workstation. Each is a project-local change; none is in the package.
+
+- **Verifiers collided.** Two projects' test gates running at once pushed browser tests past their time limits, and the verifier read "failed" for sound candidates at least four times. A builder spent a fix round on timeouts that were not its fault. Both projects now prefix their heavy gate commands with a shared file lock in the command inventory, so one waits for the other. `scripts/verify.py` did not change.
+- **Load hid a real test fault.** One new browser test ran just over its default time limit and failed on a quiet machine too. A failure blamed on load still needs the failing test's name.
+- **Approvals were the owner's main chore** once the sequence ran unattended. Jobs now start with the tool's permission options: commands and edits allowed, commit, push and merge denied. A job still stops to ask the owner a question, which the owner wants.
+- **The sequencing session writes its report to an ignored file**, so the owner's reviewer reads it without the owner copying text between panes, and a script totals each session's tokens from the tools' own local records. Both were added after the runs above and have not yet been used in one.
+- **Two fix rounds leave the last fix unchecked.** When the second recheck returns items, or a fix follows the last recheck, nothing independent has looked at that fix. Twice the owner's reviewer ran the verifier and accepted it on that alone.
+
 ## Open questions
 
 - Where the register lives in a project that has no UI module. It does not fit in `docs/OPEN_WORK.md`: after seven tasks the register had 31 rows, and one task's checklist took the file past its 150-line limit and failed guidance integrity. Pintray moved the register and the checklist to files of their own.
@@ -105,3 +132,7 @@ The second project adopted the pilot before its first task, on a different tool.
 - Whether "incomplete" for undecided rows should apply to the documentation phase, where it would hold up unrelated document changes.
 - How the gate treats a row deferred to a task once that task is reported complete.
 - Whether the packaged procedure includes the plan step and its order of authority, or leaves planning to the project.
+- What reason a difference carries when the owner asked for it. The three allowed reasons assume the reference is right.
+- Who reads a "Blocked" reason. The gate checks its first word, and builders used it for behavior they preferred to keep.
+- Whether a fix made after the last recheck needs a check of its own, and who starts it.
+- Whether the package should offer the shared lock, or leave machine contention to the project's command inventory.
