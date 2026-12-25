@@ -355,8 +355,8 @@
       "path": "scripts/verify.py",
       "kind": "tooling",
       "module": "core",
-      "bytes": 51230,
-      "sha256": "7329caf73b45f997d8447f3183662b6f08b065e2b82f32cf216b55cb09d62bc9"
+      "bytes": 52441,
+      "sha256": "90f1bb416158aaa799e9ad8b76fe8a6bd8f472b2aaace9e3e439a909cddf2a73"
     },
     {
       "path": "scripts/hooks/pre-commit",
@@ -453,8 +453,8 @@
       "path": "docs/REFERENCE_DIFFERENCES.md",
       "kind": "register",
       "module": "reference",
-      "bytes": 956,
-      "sha256": "1e81e95683ccccc8db04c59e52c024aa61707c89237fbec902c236557993a52d"
+      "bytes": 1116,
+      "sha256": "d43a665a43c9da77299f89ee8b8815be7e4169cc017a8db7ce551be1486e68e3"
     },
     {
       "path": "docs/procedures/reference-check.md",
