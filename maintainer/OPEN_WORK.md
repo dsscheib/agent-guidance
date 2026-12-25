@@ -34,3 +34,23 @@ Repository-only decisions about the guidance package. Update each entry in place
 | Proposed scope | Extend the "Deliver what was asked" rule. Add a differences register that the verifier reads. Add a short reviewer procedure for a fresh session. Keep one register and one reviewer procedure if the other two proposals are also piloted. |
 | Next decision | Merge after the package audit, or request revisions. Confirm the `AGENTS.md` ceiling of 7,300 bytes. Agree on a scenario and its cost before any paid run. The proposal's open questions on deferred rows and the plan step remain open. |
 | Closure evidence | Record the decision here. If piloted, link the per-task counts of listed and added differences, check cost and owner-found differences, then record the adoption decision. |
+
+## Pilot improvements to carry over
+
+Changes proven in the two pilot projects, and where each belongs. Update a row in place when its status changes; drop it once it is merged and logged.
+
+| Improvement | Home | Status |
+|---|---|---|
+| Differences register, verifier gate, and reference-check procedure | This package, `--features reference` | On the DOC-224 branch, awaiting merge |
+| Check order (source and task decision records unread until the comparison is done), the checker always reporting its `Verification:` line, scratch files kept in an ignored project folder, started processes stopped, and no task marked complete before the owner says so | This package, `docs/procedures/reference-check.md` | On the DOC-224 branch |
+| A failed gate keeps its whole output in a file | This package, `scripts/verify.py` | On the DOC-224 branch |
+| `--docs-only` for record-only changes | This package, `manage.py` | On the DOC-223 branch, awaiting merge |
+| The packaged Claude Code settings file fails a project formatter that checks JSON | This package: document that a project excludes tool folders from its formatter, or ship the file in a common format | Not started |
+| The scorer suite's reference-marker test searches the whole home folder and takes over twenty minutes on a full one | This package, `maintainer/harness/` | Not started |
+| A scenario with a reference and a cheap shortcut, as the proposal asks before packaging | This package, `maintainer/scenarios.json` | Not started; any paid run needs separate approval |
+| Task orchestration skill: one fresh session per step, owner decisions collected before the build and before each fix, a written report file, early stops for the owner, and a close-out that updates the open-work register, verifies and commits only on the owner's word | `agent-team`, as an optional skill with per-tool start commands | Waiting for the second project's first batch of its second milestone |
+| Per-tool start commands that run without approval prompts while still blocking commit, push and merge for jobs, and that add no folder outside the project | `agent-team`, with the orchestration skill | Waiting, as above |
+| Session cost table across four tools | `agent-team`, as an optional helper labelled an estimate | Waiting, as above |
+| The installer refuses to add a tool's skills where links to another tool's copies already exist | `agent-team` installer | Not started |
+| Shared machine lock for heavy gates when two projects build on one machine | One sentence of advice in this package's command inventory guidance | Not started |
+

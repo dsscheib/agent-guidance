@@ -460,8 +460,8 @@
       "path": "docs/procedures/reference-check.md",
       "kind": "procedure",
       "module": "reference",
-      "bytes": 3448,
-      "sha256": "5b7a97b7e839b30cfd627ca43098509506a9f82a0fc468fdb8bb9632f3800e0c"
+      "bytes": 3877,
+      "sha256": "0cd1de8be744cf0ec5a3129f63788186409e08492a20447277b3d832dcd05b76"
     },
     {
       "path": "profiles/SERVER_RENDERED_WEB_GO.md",

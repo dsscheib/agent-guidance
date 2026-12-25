@@ -17,13 +17,13 @@ Run this step only for a task the reference shows. A task with nothing to compar
 - Change no other file.
 
 ## 2. After the build: check
-Change no files. Work in this order, so the builder's account does not shape what you look for:
+Change no project files; keep scratch files in a folder the project ignores, and stop any process you start. Work in this order, so the builder's account does not shape what you look for:
 
 1. Open the reference and the running candidate side by side and work through the task's example in both, using isolated test data. Then work through the checklist.
 2. Record every difference in elements, wording, states, and behavior.
-3. Only now read the builder's report and [the differences register](../REFERENCE_DIFFERENCES.md). Mark which differences the register already lists.
+3. Only now read the builder's report, any decision record the task added, and [the differences register](../REFERENCE_DIFFERENCES.md). Where the reference shows what the user sees, leave the candidate's source unread until now as well. Mark which differences the register already lists.
 4. Read the diff of every existing test the builder changed. A removed or weakened assertion is a defect even when every gate passes. Read each new test file once in full.
-5. Run `python3 scripts/verify.py --verify` and quote its `Verification:` line verbatim.
+5. Run `python3 scripts/verify.py --verify` and quote its `Verification:` line verbatim. If you could not run it, say so; never leave the line out.
 
 ## 3. Report
 Reply in the conversation; create no report file.
@@ -36,5 +36,7 @@ Reply in the conversation; create no report file.
 
 ## 4. Recheck
 After fixes, check only the items in the fix instructions and anything the fixes touched, plus the tests changed since the last check. Stop after two fix rounds and report what remains to the owner instead of starting a third.
+
+Nothing here marks a task complete. That happens only when the owner, having reviewed the report and decided the register's rows, says so.
 
 This check does not replace the owner's own trial of the work, and it is not the release review.
