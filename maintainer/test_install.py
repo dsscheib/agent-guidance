@@ -2844,11 +2844,13 @@ def case_docs_only_covers_only_uninstalled_records(tmp):
     expect(outside(['maintainer/OPEN_WORK.md'] + refused) == refused,
            '--docs-only must refuse installed files, code, roles, fixtures and look-alike paths: ' + str(outside(refused)))
     expect(outside(None) != [], '--docs-only must refuse when git cannot list the changes')
+    expect(outside(['maintainer/SCENARIOS.md']) == ['maintainer/SCENARIOS.md'],
+           '--docs-only must refuse the generated scenario catalog, which run_scenario.py --check reads')
 
     repo = tmp / 'docs-only-repo'
     (repo / 'maintainer').mkdir(parents=True)
-    git = lambda *args: subprocess.run(['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
-                                        *args], capture_output=True, text=True)
+    git = lambda *args, at=None: subprocess.run(['git', '-C', str(at or repo), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                                                 '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', *args], capture_output=True, text=True)
     expect(changed(repo) is None, 'changed_paths must return None outside a git repository')
     git('init', '-q', '-b', 'main')
     (repo / 'AGENTS.md').write_text('rules\n')
@@ -2864,6 +2866,34 @@ def case_docs_only_covers_only_uninstalled_records(tmp):
     expect(changed(repo) == ['AGENTS.md', 'MAINTAINING.md', 'maintainer/NOTE.md'],
            'changed_paths must add uncommitted and untracked files: ' + str(changed(repo)))
     expect(outside(changed(repo)) == ['AGENTS.md'], 'an uncommitted AGENTS.md edit must be refused')
+
+    moved = tmp / 'docs-only-move'
+    (moved / 'maintainer').mkdir(parents=True)
+    (moved / 'code dir').mkdir()
+    (moved / 'code dir' / 'tested file.py').write_text('x = 1\n')
+    (moved / 'maintainer' / 'KEEP.md').write_text('record\n')
+    git('init', '-q', '-b', 'main', at=moved), git('add', '-A', at=moved), git('commit', '-q', '-m', 'base', at=moved)
+    git('checkout', '-q', '-b', 'change', at=moved)
+    git('mv', 'code dir/tested file.py', 'maintainer/MOVED.md', at=moved), git('commit', '-q', '-m', 'move code into the records', at=moved)
+    expect(changed(moved) == ['code dir/tested file.py', 'maintainer/MOVED.md'] and outside(changed(moved)) == ['code dir/tested file.py'],
+           'a file moved into maintainer/ must be refused through its old path, spaces intact: ' + str(changed(moved)))
+
+    # The option itself, run on a scratch copy of the package: refuse a code change, accept a record change.
+    copy = tmp / 'docs-only-package'
+    shutil.copytree(root, copy, ignore=shutil.ignore_patterns('.git', '__pycache__', '.cache'))
+    git('init', '-q', '-b', 'main', at=copy), git('add', '-A', at=copy), git('commit', '-q', '-m', 'base', at=copy)
+    git('checkout', '-q', '-b', 'change', at=copy)
+    with (copy / 'MAINTAINING.md').open('a') as log:
+        log.write('| DOC-000 | 2026-01-01 | A record-only row. | None. |\n')
+    own = lambda *args: subprocess.run([sys.executable, '-B', str(copy / 'manage.py'), *args], cwd=copy, capture_output=True, text=True)
+    accepted = own('--docs-only')
+    expect(accepted.returncode == 0 and 'not run (--docs-only)' in accepted.stdout,
+           '--docs-only must pass a change to MAINTAINING.md alone: ' + (accepted.stdout + accepted.stderr)[-300:])
+    with (copy / 'maintainer' / 'harness' / 'score.py').open('a') as code:
+        code.write('\n# changed\n')
+    refusing = own('--docs-only')
+    expect(refusing.returncode != 0 and 'run without it for: maintainer/harness/score.py' in refusing.stdout + refusing.stderr,
+           '--docs-only must refuse a code change: ' + (refusing.stdout + refusing.stderr)[-300:])
 
     r = run_manage(root, '--help')
     expect('--docs-only' in r.stdout, 'manage.py --help must list --docs-only')

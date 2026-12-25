@@ -2017,7 +2017,8 @@ def placeholders(files, manifest):
 
 # Documents the package never installs and no test suite reads: the change log and the
 # maintainer's own top-level records (proposals, case studies, results, open work).
-DOCS_ONLY = re.compile(r'(?:MAINTAINING|CHANGELOG)\.md|maintainer/[^/]+\.md')
+# maintainer/SCENARIOS.md is generated, and run_scenario.py --check compares it with scenarios.json, so it is not covered.
+DOCS_ONLY = re.compile(r'(?:MAINTAINING|CHANGELOG)\.md|maintainer/(?!SCENARIOS\.md$)[^/]+\.md')
 
 
 def changed_paths(base=root):
@@ -2031,10 +2032,12 @@ def changed_paths(base=root):
             break
     else:
         return None
-    changed, untracked = git('diff', '--name-only', fork.strip()), git('ls-files', '--others', '--exclude-standard')
+    # --no-renames lists a moved file's old path too; -z keeps paths with spaces whole.
+    changed = git('diff', '--no-renames', '--name-only', '-z', fork.strip())
+    untracked = git('ls-files', '-z', '--others', '--exclude-standard')
     if changed is None or untracked is None:
         return None
-    return sorted(set((changed + untracked).split()))
+    return sorted({p for p in (changed + untracked).split('\0') if p})
 
 
 def outside_docs_only(paths):
@@ -2085,7 +2088,7 @@ def run_template_checks(manifest, errors, require=None, docs_only=False):
     if docs_only:
         outside = outside_docs_only(changed_paths())
         if outside:
-            errors.append('--docs-only covers only MAINTAINING.md, CHANGELOG.md and maintainer/*.md; run without it for: '
+            errors.append('--docs-only covers only MAINTAINING.md, CHANGELOG.md and maintainer/*.md except SCENARIOS.md; run without it for: '
                           + ', '.join(outside[:8]) + (' ...' if len(outside) > 8 else ''))
         else:
             print('Install tests, scorer tests and scenario fixtures: not run (--docs-only). CI runs them on the pull request.')
