@@ -1,6 +1,6 @@
 # Proposal for building to an approved reference
 
-**Decision requested** — Pilot three additions that work together: a rule that an approved reference is the target, a gate that keeps verification from reading "complete" while a difference is undecided, and a short conformance check by a fresh session. Record the decision in [maintainer open work](OPEN_WORK.md#reference-conformance). This proposal changes no installed guidance.
+**Decision requested** — Pilot three additions that work together: a rule that an approved reference is the target, a gate that keeps verification from reading "complete" while a difference is undecided, and a short conformance check by a fresh session. Record the decision in [maintainer open work](OPEN_WORK.md#reference-conformance). The maintainer adopted it on 25 December 2026 as the opt-in `reference` feature (DOC-224); the sections below keep the proposal as written, and its wording for the rule and the register's reasons differs slightly from the packaged files.
 
 ## What the owner needs to know
 

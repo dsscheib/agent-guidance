@@ -72,7 +72,8 @@
     "stack-go": "Feature: server-rendered web profile for Go",
     "stack-rust": "Feature: server-rendered web profile for Rust",
     "stack-react-native": "Feature: mobile app profile for React Native + Expo",
-    "embedded": "Feature: embedded firmware and hardware profile"
+    "embedded": "Feature: embedded firmware and hardware profile",
+    "reference": "Feature: building to an approved reference (differences register, its verification gate and the reference-check skill)"
   },
   "tiers": {
     "notes": [
@@ -124,6 +125,9 @@
     ],
     "embedded": [
       "embedded"
+    ],
+    "reference": [
+      "reference"
     ]
   },
   "tools": {
@@ -200,6 +204,10 @@
         "row": "| Ticket traceability or approving/merging/accepting work | [docs/ENTERPRISE](docs/ENTERPRISE.md) | Ticket ID in commits and PR; named role decides |"
       },
       {
+        "module": "reference",
+        "row": "| An approved reference (design, specification, worked example) | [docs/REFERENCE_DIFFERENCES](docs/REFERENCE_DIFFERENCES.md) | Build to it; record each remaining difference there |"
+      },
+      {
         "module": "core",
         "row": "| Anything unresolved in touched scope (decisions, gaps, defects, blockers) | [docs/OPEN_WORK](docs/OPEN_WORK.md) | Update docs/OPEN_WORK in place |"
       }
@@ -234,6 +242,10 @@
       {
         "module": "ui-design",
         "row": "| [ui-design](docs/procedures/ui-design.md) | Designing a new UI, setting visual direction, or polishing screens and interaction craft |"
+      },
+      {
+        "module": "reference",
+        "row": "| [reference-check](docs/procedures/reference-check.md) | Writing a task's reference checklist, or checking built work against the approved reference |"
       }
     ]
   },
@@ -286,8 +298,8 @@
       "path": "AGENTS.md",
       "kind": "entry",
       "module": "core",
-      "bytes": 6936,
-      "sha256": "dbe300ab3044173b0aff146902582376a88f30d0345d48d97fe0c7219761e849"
+      "bytes": 7270,
+      "sha256": "3029f92faae84a6ad0f835f1782eef129e89b9e19c3df4f06527a87299eba112"
     },
     {
       "path": "CLAUDE.md",
@@ -343,8 +355,8 @@
       "path": "scripts/verify.py",
       "kind": "tooling",
       "module": "core",
-      "bytes": 48171,
-      "sha256": "5feeaa87c4d037ac84ca9cb302695a62c51ef502bb792be00ba199cba13f61e8"
+      "bytes": 52441,
+      "sha256": "90f1bb416158aaa799e9ad8b76fe8a6bd8f472b2aaace9e3e439a909cddf2a73"
     },
     {
       "path": "scripts/hooks/pre-commit",
@@ -438,6 +450,20 @@
       "sha256": "16b2f4e4d1d6630623ca5b9c6c9dedfa9851e23cc4dd1e01cc4c33e1adec1366"
     },
     {
+      "path": "docs/REFERENCE_DIFFERENCES.md",
+      "kind": "register",
+      "module": "reference",
+      "bytes": 1116,
+      "sha256": "d43a665a43c9da77299f89ee8b8815be7e4169cc017a8db7ce551be1486e68e3"
+    },
+    {
+      "path": "docs/procedures/reference-check.md",
+      "kind": "procedure",
+      "module": "reference",
+      "bytes": 3877,
+      "sha256": "0cd1de8be744cf0ec5a3129f63788186409e08492a20447277b3d832dcd05b76"
+    },
+    {
       "path": "profiles/SERVER_RENDERED_WEB_GO.md",
       "kind": "profile",
       "module": "stack-go",
@@ -487,6 +513,13 @@
       "sha256": "fa89585c2be3f7c8a11196146184a4d0e83573b079a4bb1f1cc64ee019b2c25b"
     },
     {
+      "path": ".agents/skills/reference-check/SKILL.md",
+      "kind": "adapter",
+      "module": "reference",
+      "bytes": 714,
+      "sha256": "345d13235ba17fea977218bf2e950331c63ad29bf8911d733f448fd826014046"
+    },
+    {
       "path": ".claude/skills/release-readiness/SKILL.md",
       "kind": "adapter",
       "module": "release",
@@ -506,6 +539,13 @@
       "module": "ui-design",
       "bytes": 703,
       "sha256": "fa89585c2be3f7c8a11196146184a4d0e83573b079a4bb1f1cc64ee019b2c25b"
+    },
+    {
+      "path": ".claude/skills/reference-check/SKILL.md",
+      "kind": "adapter",
+      "module": "reference",
+      "bytes": 714,
+      "sha256": "345d13235ba17fea977218bf2e950331c63ad29bf8911d733f448fd826014046"
     }
   ]
 }

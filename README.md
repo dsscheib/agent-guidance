@@ -16,9 +16,9 @@ For a new project:
    ```
 
    Optional flags:
-   - `--features release-review,ui,ui-design,stack-go,stack-rust,stack-react-native,embedded` — opt-in modules (`release-review` adds the deep pre-release audit skill to `prototype`/`internal`; `ui` adds `docs/UI.md`; `ui-design` adds the interactive `ui-design` skill on top of `ui`).
+   - `--features release-review,ui,ui-design,reference,stack-go,stack-rust,stack-react-native,embedded` — opt-in modules (`release-review` adds the deep pre-release audit skill to `prototype`/`internal`; `ui` adds `docs/UI.md`; `ui-design` adds the interactive `ui-design` skill on top of `ui`; `reference` is for a project built from an approved design, specification, or worked example: it adds `docs/REFERENCE_DIFFERENCES.md` and the `reference-check` skill, and `--verify` then reads `incomplete` while a recorded difference awaits the owner).
    - `--tools claude,codex,antigravity,copilot` — install adapters and guardrails only for the agent CLIs you use (default: all).
-   - `--all` — install all standard v2/v3-equivalent modules (everything except `enterprise`, `ui-design`, `stack-react-native`, and `embedded`).
+   - `--all` — install all standard v2/v3-equivalent modules (everything except `enterprise`, `ui-design`, `reference`, `stack-react-native`, and `embedded`).
 
    Fresh installs omit optional sections that do not apply (such as `## Release qualification profile` below `production`). Running `--install` again never overwrites customized files without `--force`; it updates `.guidance.json`, refreshes generated tables inside `AGENTS.md`, adds applicable sections and inventory rows in `PROJECT_PROFILE.md`, updates unmodified guardrail files when modules change, preserves custom sections appended to `AGENTS.md` (such as an `agent-team` install), and refuses without upgrading if run from a different guidance commit (use `--plan-upgrade`).
 
@@ -76,6 +76,7 @@ In our tests on fifteen held-out tasks from short requests (twelve changes to ex
 | `release-review` | `production`, `enterprise`, or `--features release-review` | Deep read-only pre-release audit across risk areas and subagents |
 | `release-readiness` | `production`, `enterprise` | Assembling gate evidence and recording candidate readiness |
 | `ui-design` | `--features ui-design` | Intentional visual direction, typography, layout rhythm, and craft polish |
+| `reference-check` | `--features reference` | A reference checklist before a task is built, and a fresh session's check of the built work against the approved reference |
 
 Per-tool adapters installed inside projects:
 - **Claude Code:** `CLAUDE.md` (`@AGENTS.md`), `.claude/settings.json` (git/PR guardrails + `.env` read deny), `.claude/skills/`.
@@ -88,7 +89,7 @@ Per-tool adapters installed inside projects:
 **In an installed project** (`scripts/verify.py`, zero repo tooling bloat):
 - `python3 scripts/verify.py` — checks links, `CLAUDE.md` shims, selective skill wrappers, document budgets (`PROJECT_PROFILE.md` <= 250 lines, `docs/OPEN_WORK.md` <= 150 lines, pointer files <= 10 lines), enterprise guardrails/notes, and placeholder counts.
 - `python3 scripts/verify.py --require code` / `--require release` — fails if placeholders remain at that stage.
-- `python3 scripts/verify.py --verify [development|docs|release]` — runs configured command-inventory gates (`timeout 60m` overrides `--timeout 900`; `--receipt FILE` writes JSON; a gate that reruns the phase already running fails instead of recursing) and prints the verbatim `Verification:` summary line.
+- `python3 scripts/verify.py --verify [development|docs|release]` — runs configured command-inventory gates (`timeout 60m` overrides `--timeout 900`; `--receipt FILE` writes JSON; a gate that reruns the phase already running fails instead of recursing) and prints the verbatim `Verification:` summary line. A failed gate's whole output is kept in one file per gate in the system temporary folder, named in the report and replaced on the next run. With the `reference` feature installed, the line reads `incomplete` while a row in `docs/REFERENCE_DIFFERENCES.md` awaits the owner.
 
 **From this template repository** (`manage.py`):
 - `python3 manage.py` — validates templates, links, adapters, budgets, manifest SHA-256 hashes, `test_install.py`, harness scorer tests, and `run_scenario.py --check`.

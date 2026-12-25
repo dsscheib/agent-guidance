@@ -744,6 +744,139 @@ def case_exclusions_deps_rename_docs_timeouts(tmp):
     expect(not ok and 'enterprise module' in out, 'missing required module should fail: ' + out)
 
 
+def case_reference_differences_gate(tmp):
+    """The reference feature installs its register and skill, and the verifier holds "complete" back while a row waits."""
+    plain = tmp / 'reference-absent'
+    plain.mkdir()
+    install(plain, '--tier', 'prototype')
+    expect(not (plain / 'docs/REFERENCE_DIFFERENCES.md').exists() and not (plain / 'docs/procedures/reference-check.md').exists(),
+           'the reference feature installed without being asked for')
+    expect('REFERENCE_DIFFERENCES' not in (plain / 'AGENTS.md').read_text(), 'AGENTS.md routes to a register that is not installed')
+
+    target = tmp / 'reference-gate'
+    target.mkdir()
+    install(target, '--tier', 'prototype', '--features', 'reference')
+    for path in ('docs/REFERENCE_DIFFERENCES.md', 'docs/procedures/reference-check.md',
+                 '.agents/skills/reference-check/SKILL.md', '.claude/skills/reference-check/SKILL.md'):
+        expect((target / path).is_file(), f'--features reference did not install {path}')
+    agents = (target / 'AGENTS.md').read_text()
+    expect('docs/REFERENCE_DIFFERENCES.md' in agents and 'docs/procedures/reference-check.md' in agents,
+           'AGENTS.md lacks the reference routing row or procedure row')
+    profile = target / 'PROJECT_PROFILE.md'
+    text = profile.read_text()
+    for placeholder, val in (
+        ('{{INSTALL_COMMAND}}', 'Not applicable: stdlib'), ('{{RUN_COMMAND}}', '`python3 -V`'),
+        ('{{FORMAT_COMMAND}}', 'Not applicable: none'), ('{{STATIC_AND_CONCURRENCY_COMMANDS}}', 'Not applicable: none'),
+        ('{{BUILD_COMMAND}}', 'Not applicable: interpreted'), ('{{TEST_COMMAND}}', '`python3 -c "print(1)"`'),
+        ('{{UI_TEST_COMMANDS_OR_JUSTIFIED_EXCLUSION}}', 'Not applicable: CLI only'),
+        ('{{RECOVERY_TEST_COMMANDS}}', 'Not applicable: stateless'), ('{{QUALIFICATION_COMMANDS}}', 'Not applicable: CLI'),
+    ):
+        text = text.replace(placeholder, val)
+    profile.write_text(text)
+    init_git(target)
+    ok, out = check(target)
+    expect(ok, f'guidance integrity fails with the reference feature installed: {out[-300:]}')
+    register = target / 'docs/REFERENCE_DIFFERENCES.md'
+    empty = register.read_text()
+
+    def line(result):
+        return next((l for l in result.stdout.splitlines() if l.startswith('Verification:')), result.stdout[-300:])
+
+    r = verify(target, 'development')
+    expect(r.returncode == 0 and line(r).startswith('Verification: complete') and 'Reference differences: none open, 0 accepted' in r.stdout,
+           f'an empty register should verify complete: {line(r)}')
+
+    register.write_text(empty + '| T1 | Badge label differs | | Pending |\n| T1 | Sample data omitted | Excluded by the study-only rule | Accepted 2026-01-02 |\n')
+    r = verify(target, 'development')
+    expect(r.returncode == 2 and line(r).startswith('Verification: incomplete') and '1 reference difference awaiting the owner' in line(r),
+           f'a Pending row should read incomplete and be counted in the Verification line: {line(r)}')
+    expect('- T1: Badge label differs (Pending)' in r.stdout and 'Sample data omitted' not in r.stdout,
+           'the waiting row should be named and the accepted row left out')
+
+    register.write_text(empty + '| T1 | Badge label differs | Looks fine as built | Accepted 2026-01-02 |\n| T2 | Panel keeps rows | | Fix |\n')
+    r = verify(target, 'development')
+    expect(r.returncode == 2 and '2 reference differences awaiting the owner' in line(r)
+           and 'needs a reason that starts Excluded, Deferred to, or Blocked and names what' in r.stdout and 'Panel keeps rows (Fix)' in r.stdout,
+           f'an accepted row without an allowed reason and a Fix row should both wait: {line(r)}')
+
+    register.write_text(empty + '| T1 | Badge label differs | Deferred to T3 | Accepted 2026-01-02 |\n| T1 | Camera absent | Blocked by missing hardware | accepted |\n')
+    r = verify(target, 'development')
+    expect(r.returncode == 0 and line(r).startswith('Verification: complete') and 'none open, 2 accepted' in r.stdout,
+           f'accepted rows with allowed reasons should verify complete: {line(r)}')
+
+    # Audit findings: loose decisions and bare reasons wait, a second table is ignored, and a long list is cut short.
+    register.write_text(empty + '| T1 | Loose decision | Blocked by hardware | Accepted? ask owner |\n| T1 | Bare reason | Blocked | Accepted |\n'
+                        '\nNotes:\n\n| Other | Table |\n|---|---|\n| a | b |\n')
+    r = verify(target, 'development')
+    expect(r.returncode == 2 and '2 reference differences awaiting the owner' in line(r)
+           and 'Loose decision (Accepted? ask owner)' in r.stdout and 'names what' in r.stdout and '- a: b' not in r.stdout,
+           f'a loose decision and a bare reason should wait, and a second table should be ignored: {line(r)} {r.stdout[-300:]}')
+    register.write_text(empty + ''.join(f'| T{i} | Difference {i} | | Pending |\n' for i in range(25)))
+    r = verify(target, 'development')
+    expect('25 reference differences awaiting the owner' in line(r) and 'Difference 9 (Pending)' in r.stdout
+           and 'Difference 10 (Pending)' not in r.stdout and 'and 15 more in docs/REFERENCE_DIFFERENCES.md' in r.stdout,
+           f'a long register should list ten rows and count the rest: {r.stdout[-300:]}')
+    register.write_text('# Reference differences\n\n| Task | Difference | Reason | Owner decision |\n| T1 | Badge label differs | | Pending |\n')
+    r = verify(target, 'development')
+    expect(r.returncode == 1 and line(r).startswith('Verification: failed') and 'a |---| line beneath them' in r.stdout,
+           f'a table without its separator line must fail, not hide its first row: {line(r)}')
+    register.unlink()
+    r = verify(target, 'development')
+    expect(r.returncode == 1 and 'is installed but missing' in r.stdout, f'a deleted register should fail: {line(r)}')
+
+    # With no gate to run, a clean register never makes the line read complete.
+    kept_profile = profile.read_text()
+    register.write_text(empty)
+    profile.write_text(kept_profile.replace('| Development / Documentation |', '| Manual |').replace('| Development |', '| Manual |'))
+    r = verify(target, 'development')
+    expect(r.returncode == 2 and line(r) == 'Verification: incomplete (development gates: no gates ran)',
+           f'a clean register must not read complete when no gate ran: {line(r)}')
+    register.write_text(empty + '| T1 | Badge label differs | | Pending |\n')
+    r = verify(target, 'development')
+    expect(r.returncode == 2 and line(r).startswith('Verification: incomplete') and '1 reference difference awaiting the owner' in line(r),
+           f'a waiting row with no gates should still be counted: {line(r)}')
+    profile.write_text(kept_profile)
+
+    # A project without the feature may keep its own file at this path.
+    (plain / 'docs/REFERENCE_DIFFERENCES.md').write_text('# Our own notes\n\n| A | B |\n|---|---|\n| x | Pending |\n')
+    ok, out = check(plain)
+    r = verify(plain, 'development')
+    expect('Reference differences' not in r.stdout and 'reference difference' not in r.stdout,
+           f'the check must not run where the feature is not installed: {r.stdout[-300:]}')
+    (plain / 'docs/REFERENCE_DIFFERENCES.md').unlink()
+
+    register.write_text('# Reference differences\n\n| Task | Difference | Owner decision |\n|---|---|---|\n| T1 | x | Pending |\n')
+    r = verify(target, 'development')
+    expect(r.returncode == 1 and line(r).startswith('Verification: failed') and 'needs its first table to have the columns' in r.stdout,
+           f'a register without the four columns should fail, not pass silently: {line(r)}')
+
+    # Documentation mode does not hold unrelated document changes back.
+    register.write_text(empty + '| T1 | Badge label differs | | Pending |\n')
+    r = verify(target, 'docs')
+    expect('reference difference' not in r.stdout and 'Reference differences' not in r.stdout,
+           f'documentation mode should not report reference differences: {line(r)}')
+
+    # A failed gate keeps its whole output in a file outside the project.
+    register.write_text(empty)
+    profile.write_text(profile.read_text().replace('`python3 -c "print(1)"`', '`python3 -c "import sys; print(chr(10).join(f\'line {i}\' for i in range(40))); sys.exit(3)"`'))
+    r = verify(target, 'development')
+    saved = re.search(r'\| full output: (\S+)', r.stdout)
+    expect(r.returncode == 1 and saved is not None, f'a failed gate should name a file with its full output: {r.stdout[-400:]}')
+    if saved:
+        kept = Path(saved.group(1))
+        expect(kept.is_file() and 'line 0' in kept.read_text() and 'line 39' in kept.read_text() and target not in kept.parents,
+               'the saved output should hold every line and live outside the project')
+        expect('| line 0' not in r.stdout and '| line 39' in r.stdout, 'the report should still show only the last lines')
+        again = re.search(r'\| full output: (\S+)', verify(target, 'development').stdout)
+        expect(again is not None and again.group(1) == saved.group(1), 'a second failing run should replace the same file, not add one')
+        (target / 'tmp-inside').mkdir(exist_ok=True)
+        inside = subprocess.run([sys.executable, '-B', 'scripts/verify.py', '--verify', 'development'], cwd=target, capture_output=True, text=True,
+                                env={**os.environ, 'TMPDIR': str(target / 'tmp-inside')})
+        expect('full output:' not in inside.stdout and not any((target / 'tmp-inside').iterdir()),
+               'with the temporary folder inside the project, no output file should be written there')
+        kept.unlink(missing_ok=True)
+
+
 def case_recorded_exclusions_and_walk_skips(tmp):
     target = tmp / 'exclusions'
     target.mkdir()
@@ -849,7 +982,7 @@ def case_tools_and_default_and_broken(tmp):
            and 'release-review' in mods_all and 'ui' in mods_all,
            f'--all modules unexpected: {sorted(mods_all)}')
     # The opt-in stack profile and the notes module stay out of --all, and the help and the chooser say so from one list.
-    opt_in = ('notes', 'enterprise', 'ui-design', 'embedded', 'stack-react-native')
+    opt_in = ('notes', 'enterprise', 'ui-design', 'embedded', 'stack-react-native', 'reference')
     expect(not set(opt_in) & mods_all, f'--all must leave out {sorted(set(opt_in) & mods_all)}')
     expect(manage_names()['NOT_IN_V2'] == opt_in, 'the --all exclusion list changed; update this test with its help text')
     wide = subprocess.run([sys.executable, '-B', str(root / 'manage.py'), '--help'], capture_output=True, text=True,
@@ -3000,6 +3133,7 @@ def main():
             case_list_fence_table_boundaries,
             case_guardrails,
             case_exclusions_deps_rename_docs_timeouts,
+            case_reference_differences_gate,
             case_recorded_exclusions_and_walk_skips,
             case_require_placeholders_and_exclusions,
             case_tools_and_default_and_broken,
@@ -3041,7 +3175,7 @@ def main():
         sys.exit(1)
     suffix = f" ({len(skipped)} skipped: {', '.join(skipped)})" if skipped else ''
     print('Install tests OK: tiers, design policy, selective skills & sync, generated tables & enterprise rows, guardrails, '
-          'exclusions/deps/timeouts/docs mode, walk skips, tools & defaults, maintainer roles, agent-team interop, '
+          'exclusions/deps/timeouts/docs mode, the reference differences gate, walk skips, tools & defaults, maintainer roles, agent-team interop, '
           'v4/v3/v2 upgrades, the notes tier, the documentation-only check, and neutrality.'
           + suffix)
 

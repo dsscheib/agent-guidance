@@ -39,6 +39,7 @@ Start every task by reading [PROJECT_PROFILE.md](PROJECT_PROFILE.md). If placeho
 | A release candidate | [release-readiness](docs/procedures/release-readiness.md), [docs/PRODUCTION_READINESS](docs/PRODUCTION_READINESS.md) | docs/PRODUCTION_READINESS |
 | UI, visual direction, components, or accessibility | [docs/UI](docs/UI.md) | docs/UI for new tokens or patterns |
 | Ticket traceability or approving/merging/accepting work | [docs/ENTERPRISE](docs/ENTERPRISE.md) | Ticket ID in commits and PR; named role decides |
+| An approved reference (design, specification, worked example) | [docs/REFERENCE_DIFFERENCES](docs/REFERENCE_DIFFERENCES.md) | Build to it; record each remaining difference there |
 | Anything unresolved in touched scope (decisions, gaps, defects, blockers) | [docs/OPEN_WORK](docs/OPEN_WORK.md) | Update docs/OPEN_WORK in place |
 
 Go: [profile](profiles/SERVER_RENDERED_WEB_GO.md). Rust: [profile](profiles/SERVER_RENDERED_WEB_RUST.md). React Native: [profile](profiles/MOBILE_REACT_NATIVE_EXPO.md). Embedded: [profile](profiles/EMBEDDED_FIRMWARE.md).
@@ -52,4 +53,5 @@ Go: [profile](profiles/SERVER_RENDERED_WEB_GO.md). Rust: [profile](profiles/SERV
 | [release-review](docs/procedures/release-review.md) | Deep read-only pre-release audit across every risk area |
 | [release-readiness](docs/procedures/release-readiness.md) | Assembling gate evidence and evaluating a release candidate |
 | [ui-design](docs/procedures/ui-design.md) | Designing a new UI, setting visual direction, or polishing screens and interaction craft |
+| [reference-check](docs/procedures/reference-check.md) | Writing a task's reference checklist, or checking built work against the approved reference |
 <!-- end generated: procedures -->
