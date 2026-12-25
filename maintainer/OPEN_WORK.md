@@ -28,9 +28,9 @@ Repository-only decisions about the guidance package. Update each entry in place
 
 | Field | Decision record |
 |---|---|
-| Status | Proposed. Awaiting a maintainer decision. Pintray is piloting it locally. |
+| Status | Approved for packaging by the maintainer on 24 December 2026, as an opt-in feature. Packaged as `--features reference` (DOC-224) on a branch that awaits the package audit and the maintainer's merge. Two projects pilot it locally. |
 | Request | Pilot [building to an approved reference](REFERENCE_CONFORMANCE.md): a rule, a verification gate and a conformance check, adopted together. |
 | Reason | An implementer told to list differences from an approved design listed eight on the first task and closed none, while verification read "complete". Wording alone did not make the reference the target. |
 | Proposed scope | Extend the "Deliver what was asked" rule. Add a differences register that the verifier reads. Add a short reviewer procedure for a fresh session. Keep one register and one reviewer procedure if the other two proposals are also piloted. |
-| Next decision | Approve the pilot, request revisions, defer or decline. Settle the three open questions in the proposal and agree on a scenario and its cost before any paid run. |
+| Next decision | Merge after the package audit, or request revisions. Confirm the `AGENTS.md` ceiling of 7,300 bytes. Agree on a scenario and its cost before any paid run. The proposal's open questions on deferred rows and the plan step remain open. |
 | Closure evidence | Record the decision here. If piloted, link the per-task counts of listed and added differences, check cost and owner-found differences, then record the adoption decision. |

@@ -5,7 +5,7 @@ Repository-only reference explaining how guidance reaches each coding CLI, how s
 ## Principle: one source, thin adapters
 [AGENTS.md](../AGENTS.md) and the documents it routes to hold every rule. Tool-specific files only:
 - point to `AGENTS.md` (`CLAUDE.md`),
-- expose explicit selective procedures (`release-review`, `release-readiness`, `ui-design`) as skills, or
+- expose explicit selective procedures (`release-review`, `release-readiness`, `ui-design`, `reference-check`) as skills, or
 - mechanically enforce destructive-command and secret guardrails that `AGENTS.md` states.
 
 Never put a unique rule only in a tool adapter.
@@ -21,7 +21,7 @@ Never put a unique rule only in a tool adapter.
 ## Rules for maintaining adapters
 - **Keep AGENTS.md lean.** Template `AGENTS.md` ceiling is 7,000 bytes (installed tiers run ~5.2–6.5 KB). Move detailed playbooks into routed files or on-demand procedures.
 - **Don't add a second always-on file.** Never duplicate `AGENTS.md` in `GEMINI.md` or `.github/copilot-instructions.md` (`scripts/verify.py` fails if either exceeds a 10-line pointer to `AGENTS.md`).
-- **Generate selective skill wrappers only for heavy procedures.** Only packaged procedures (`release-review`, `release-readiness`, `ui-design`) generate `SKILL.md` wrappers; repo-only procedures like `upgrade-guidance.md` do not. Edit `docs/procedures/<name>.md` and run `python3 manage.py --sync [DIR]`. Wrappers in `.agents/skills/` and `.claude/skills/` are byte-identical so Copilot CLI never sees divergent copies.
+- **Generate selective skill wrappers only for heavy procedures.** Only packaged procedures (`release-review`, `release-readiness`, `ui-design`, `reference-check`) generate `SKILL.md` wrappers; repo-only procedures like `upgrade-guidance.md` do not. Edit `docs/procedures/<name>.md` and run `python3 manage.py --sync [DIR]`. Wrappers in `.agents/skills/` and `.claude/skills/` are byte-identical so Copilot CLI never sees divergent copies.
 - **Install only adopted tools.** `manage.py --install DIR --tools claude,codex` records `installed.tools` in `.guidance.json`. `scripts/verify.py`, `--sync DIR`, and `--plan-upgrade` ignore unconfigured tools and only enforce the `CLAUDE.md` shim rule when Claude Code is active.
 - **Shim every nested AGENTS.md.** Any `<dir>/AGENTS.md` needs a sibling `<dir>/CLAUDE.md` containing `@AGENTS.md` when Claude Code is enabled.
 - **Mirror only destructive git, secret, and Enterprise merge/publish rules in guardrails.** Pushes stay governed by `AGENTS.md` rather than static hooks; Enterprise adds `gh pr merge` and `gh release create` confirmation rules (`manage.py --install` and `scripts/verify.py` enforce those when `enterprise` is installed).

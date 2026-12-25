@@ -3,7 +3,7 @@
 from datetime import date
 from io import StringIO
 from pathlib import Path
-import argparse, ast, json, os, re, shlex, signal, subprocess, sys, time
+import argparse, ast, json, os, re, shlex, signal, subprocess, sys, tempfile, time
 
 root = Path(__file__).resolve().parent.parent
 guidance_path = root / '.guidance.json'
@@ -59,6 +59,9 @@ DEPENDENCY_FILES = re.compile(r'requirements[\w.-]*\.txt|pyproject\.toml|setup\.
                               r'|package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|go\.(mod|sum)|Cargo\.(toml|lock)'
                               r'|Gemfile(\.lock)?|composer\.(json|lock)|pom\.xml|build\.gradle(\.kts)?|.*\.csproj')
 DEPENDENCY_SKIP = {'node_modules', 'vendor', 'target', 'venv', 'dist', 'build', '__pycache__'}
+DIFFERENCES = 'docs/REFERENCE_DIFFERENCES.md'
+DIFFERENCE_COLUMNS = ['task', 'difference', 'reason', 'owner decision']
+DIFFERENCE_REASONS = ('excluded', 'deferred to ', 'blocked')
 GAP_HINT = ('add a command in backticks, or propose "Proposed: Not applicable: <reason>" and ask the user; '
             'only the user\'s confirmation removes "Proposed:"')
 AGENTS_TABLE_OPEN = re.compile(r'<!-- generated: (routing|procedures)(?:; rows in PACKAGE_MANIFEST\.json)? -->[ \t]*')
@@ -801,6 +804,42 @@ def run_gate_command(command, limit, env=None):
         return None, '', '', True
 
 
+def save_gate_output(purpose, text):
+    """Keep a failed gate's whole output outside the project; the report shows only its last lines."""
+    try:
+        handle, name = tempfile.mkstemp(prefix='verify-' + (re.sub(r'[^a-z0-9]+', '-', purpose.lower()).strip('-')[:40] or 'gate') + '-', suffix='.log')
+        with os.fdopen(handle, 'w', encoding='utf-8', errors='replace') as out:
+            out.write(text)
+        return name
+    except OSError:
+        return None
+
+
+def reference_differences():
+    """Return None without the register, else (malformed problem or None, rows not accepted, accepted count)."""
+    path = root / DIFFERENCES
+    if not path.is_file():
+        return None
+    lines = [line.strip() for line in unfenced_lines(path.read_text(encoding='utf-8').splitlines()) if line.strip().startswith('|')]
+    cells = [split_table_row(line) for line in lines]
+    if len(cells) < 2 or [c.strip().lower() for c in cells[0]] != DIFFERENCE_COLUMNS:
+        return f'{DIFFERENCES} needs one table with the columns: ' + ', '.join(DIFFERENCE_COLUMNS), [], 0
+    waiting, accepted = [], 0
+    for row in cells[2:]:
+        row = [c.strip() for c in row]
+        if len(row) != len(DIFFERENCE_COLUMNS) or not row[0] or not row[1]:
+            waiting.append('malformed row: ' + ' | '.join(row))
+            continue
+        task, difference, reason, decision = row
+        if not decision.lower().startswith('accepted'):
+            waiting.append(f'{task}: {difference} ({decision or "no decision"})')
+        elif not reason.lower().startswith(DIFFERENCE_REASONS):
+            waiting.append(f'{task}: {difference} (an accepted row needs a reason starting Excluded, Deferred to, or Blocked)')
+        else:
+            accepted += 1
+    return None, waiting, accepted
+
+
 def non_documentation_changes():
     if not git('rev-parse', '--git-dir'):
         return None
@@ -861,6 +900,8 @@ def verify(phase, timeout, receipt, record):
                 entry['status'] = 'passed' if rc == 0 else 'failed'
                 entry['exit_code'] = rc
                 entry['output_tail'] = (stdout + stderr).strip().splitlines()[-5:]
+                if rc != 0:
+                    entry['output_file'] = save_gate_output(purpose, stdout + stderr)
             entry['seconds'] = round(time.monotonic() - started, 1)
         results.append(entry)
     if phase == 'documentation':
@@ -872,15 +913,29 @@ def verify(phase, timeout, receipt, record):
             results.append({'purpose': 'Change scope', 'gate': 'documentation', 'command': None, 'status': 'failed',
                             'detail': f'documentation mode is only for changes to documentation, and this work also changes {shown}. '
                                       'Run python3 scripts/verify.py --verify instead'})
+    differences = None if phase == 'documentation' else reference_differences()
+    waiting = []
+    if differences:
+        malformed, waiting, accepted = differences
+        entry = {'purpose': 'Reference differences', 'gate': phase, 'command': None}
+        if malformed:
+            entry.update(status='failed', detail=malformed)
+        elif waiting:
+            entry.update(status='waiting', detail=f"{len(waiting)} awaiting the owner's decision or a fix, {accepted} accepted", rows=waiting)
+        else:
+            entry.update(status='passed', detail=f'none open, {accepted} accepted')
+        results.append(entry)
     count = lambda s: sum(1 for e in results if e['status'] == s)
     failed, gaps = count('failed'), count('gap')
-    state = 'failed' if failed else 'incomplete' if gaps or problem or not results else 'complete'
+    state = 'failed' if failed else 'incomplete' if gaps or problem or waiting or not results else 'complete'
     def group(status):
         n = count(status)
         label = f"{n} {status}{'s' if status == 'gap' and n != 1 else ''}"
         names = [e['purpose'] for e in results if e['status'] == status]
         return f"{label}: {', '.join(names)}" if status in ('failed', 'gap') else label
     summary = '; '.join(group(s) for s in ('failed', 'passed', 'gap', 'excluded') if count(s)) or 'no gates ran'
+    if waiting and not failed:
+        summary += f"; {len(waiting)} reference difference{'s' if len(waiting) != 1 else ''} awaiting the owner"
     print(f'Verification: {state} ({phase} gates: {summary})')
     print(f"Candidate: {commit}{' with uncommitted changes' if dirty else ''}")
     if problem:
@@ -892,6 +947,10 @@ def verify(phase, timeout, receipt, record):
         if e['status'] == 'failed':
             for line in e.get('output_tail', []):
                 print(f'            | {line}')
+            if e.get('output_file'):
+                print(f"            | full output: {e['output_file']}")
+        for line in e.get('rows', []):
+            print(f'            - {line}')
     if gaps:
         print(f'Gaps: {GAP_HINT}.')
     if any(e['status'] == 'gap' and re.search(r'(?i)dependenc', e['purpose']) for e in results):
